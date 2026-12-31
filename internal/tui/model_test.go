@@ -31,6 +31,8 @@ type screen struct {
 	held []tea.Cmd
 	// pinged holds the members of every request for pings.
 	pinged []string
+	// looks holds every report about the focus.
+	looks []bool
 }
 
 func newScreen(t *testing.T) *screen {
@@ -77,7 +79,8 @@ func (s *screen) start() *screen {
 			s.check(err)
 			return list
 		},
-		CatchUp: func(context.Context) {}}, drafts)
+		CatchUp: func(context.Context) {},
+		Look:    func(_ context.Context, looks bool) error { s.looks = append(s.looks, looks); return nil }}, drafts)
 	s.model.tick = func() tea.Cmd { return nil }
 	s.quit = false
 	s.do(s.model.Init())
@@ -327,6 +330,8 @@ func TestOnlyWhatWasShownIsRead(t *testing.T) {
 	s.press("?")
 	s.send(tea.FocusMsg{})
 	s.same("unread under the help", s.unread(), []int64{1})
+	// There is no notification while the app has the focus.
+	s.same("reports about the focus", s.looks, []bool{false, true})
 	s.press("esc")
 	s.same("unread after it was shown", s.unread(), []int64{})
 	s.press("esc")

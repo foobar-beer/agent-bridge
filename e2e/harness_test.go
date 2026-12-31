@@ -25,6 +25,14 @@ import (
 // named only by its version.
 var bridge, claude, grok, codex, grokBot string
 
+// desktop takes the place of notify-send. A file no-desktop in the home directory makes it fail like a
+// session without a desktop.
+const desktop = `#!/bin/sh
+[ -e "$HOME/no-desktop" ] && { echo "Cannot autolaunch D-Bus" >&2; exit 1; }
+(IFS='|'; echo "$*") >> "$HOME/notifications"
+echo 7
+`
+
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
 		dir, err := os.MkdirTemp("", "agent-bridge-e2e-")
@@ -44,6 +52,9 @@ func TestMain(m *testing.M) {
 		must(os.Symlink("grok-1.0.9", grok))
 		must(os.Link(filepath.Join(dir, "grok-1.0.9"), codex))
 		must(os.Link(filepath.Join(dir, "grok-1.0.9"), grokBot))
+		must(os.WriteFile(filepath.Join(dir, "notify-send"), []byte(desktop), 0o700))
+		// No test may reach the screen of whoever runs it, also not one that sets its own PATH.
+		must(os.Setenv("PATH", dir+":"+os.Getenv("PATH")))
 		return m.Run()
 	}())
 }
@@ -74,7 +85,10 @@ type box struct {
 
 func newBox(t *testing.T) box {
 	t.Parallel()
-	return box{t: t, home: filepath.Join(t.TempDir(), "data")}
+	b := box{t: t, home: filepath.Join(t.TempDir(), "data")}
+	// A sender leaves a process behind that notifies the owner. The directory is removed after it.
+	t.Cleanup(func() { eventually(t, startup, "no process runs any more", func() bool { return !stopIn(b.home) }) })
+	return b
 }
 
 func (b box) configure(json string) {

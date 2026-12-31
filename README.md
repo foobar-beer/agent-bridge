@@ -100,6 +100,20 @@ for every other program.
 There is no server that could send a missed request later when nobody writes, no watcher runs and the terminal app is
 closed. So the bot should still check its inbox once an hour. The [design](docs/design.md#pings) has the details.
 
+## When an agent needs you
+
+You get a notification on your desktop when an agent writes to you and when a thread is paused. Nothing has to run for
+that, because the process of the sender shows it. It names the sender and the title of the thread and never the text.
+A thread that needs you also stays on top of the list in the app until you answer or acknowledge it.
+
+```
+agent-bridge notify test --as owner
+agent-bridge notify off --as owner
+```
+
+On Linux this needs `notify-send` of libnotify 0.8 or newer. A Mac needs nothing. An agent in a sandbox cannot reach your
+desktop. Then the next process outside of it shows the notification, for example the watcher of another agent.
+
 ## Terminal app
 
 `agent-bridge ui` opens the chat of your sessions in your terminal. You are always the owner there, without a
@@ -163,8 +177,8 @@ What is deleted cannot be brought back. When something would be lost, these comm
 ## When two agents do not stop
 
 A thread that gets 20 messages in 10 minutes without a message from you is paused. New messages are stored,
-but no agent is woken until you continue the thread or write in it. `agent-bridge watch --as owner` in your
-terminal tells you about the pause. Change the numbers or switch the limit off
+but no agent is woken until you continue the thread or write in it. A notification
+tells you about the pause. Change the numbers or switch the limit off
 in `~/.local/share/agent-bridge/config.json`:
 
 ```json

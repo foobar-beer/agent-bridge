@@ -33,6 +33,9 @@ type Options struct {
 	// CatchUp sends pings that others missed. It is called as often as the sessions are checked and
 	// never twice at the same time.
 	CatchUp func(context.Context)
+	// Look records whether the owner looks at the app, so that there is no notification for what is on the
+	// screen anyway.
+	Look func(ctx context.Context, looks bool) error
 	// Copy puts a text into the clipboard where the terminal itself does not. It can be nil.
 	Copy func(ctx context.Context, text string) error
 }

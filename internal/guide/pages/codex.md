@@ -59,12 +59,12 @@ agent-bridge wake show --as OWNER
 
 ## What its sandbox means
 
-Codex sends and reads messages from its sandbox. An agent with a watcher, such as Claude Code, notices them within 2 seconds as always. What the sandbox blocks is starting another program. So an agent that needs a wake URL or a command is not woken by Codex itself. The next process outside of the sandbox does it.
+Codex sends and reads messages from its sandbox. An agent with a watcher, such as Claude Code, notices them within 2 seconds as always. What the sandbox blocks is your desktop, the network and commands such as codex queue. So Codex cannot show you a notification when it writes to you and it cannot wake an agent that needs a wake URL or a command. The next process outside of the sandbox does both.
 
-- A watcher of any other agent or the open app does it within about 5 seconds on Linux and 15 seconds on a Mac.
-- When none of them runs, it waits until somebody outside of a sandbox sends a message. That can take as long as you like.
+- A watcher of any other agent or the open app does it within about 5 seconds. On a Mac a notification can take 20 seconds and a wake-up about a minute.
+- When none of them runs, it waits until somebody outside of a sandbox sends a message. That can be hours later.
 
-So keep the app open or one Claude Code session running that has joined. This in a terminal of its own is enough too. It also prints every message to you:
+So keep the app open or one Claude Code session running that has joined. If you want neither, leave this running in a terminal. Your messages are then printed there and not shown on the desktop:
 
 ```sh
 agent-bridge watch --as OWNER

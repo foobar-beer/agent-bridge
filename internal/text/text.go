@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/foobar-beer/agent-bridge/internal/store"
 )
 
@@ -79,6 +81,28 @@ func Ping(p store.Ping) string {
 		s += " The next try is possible from " + at + "."
 	}
 	return s
+}
+
+// OwnerNotice tells the owner on the desktop about a thread. The title is the only part that an agent
+// chooses. It stands in the summary, which a desktop shows as plain text.
+func OwnerNotice(n store.OwnerNotice) (summary, body string) {
+	title := `"` + ansi.Truncate(Clean(n.Title), 80, "…") + `"`
+	body = fmt.Sprintf("t%d with %s", n.ThreadID, strings.Join(n.Others, ", "))
+	switch {
+	case n.NeedsOwner:
+		summary = n.From + " needs you in " + title
+	case n.Paused:
+		return "Paused: " + title, body + " got too many messages without you. Nobody is woken there until you continue it."
+	default:
+		summary = n.From + " wrote to you in " + title
+	}
+	if n.Unread > 0 {
+		body += ", " + Count(n.Unread, "unread message")
+	}
+	if n.Paused {
+		body += ", paused"
+	}
+	return summary, body
 }
 
 // Client is the name of the client in a list.

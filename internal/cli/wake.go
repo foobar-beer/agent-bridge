@@ -95,7 +95,11 @@ func wakeUp(fs *flag.FlagSet) runner {
 			if err := c.open(ctx); err != nil {
 				return err
 			}
-			return c.runPings(ctx)
+			// A desktop that does not answer must not hold up the pings.
+			notified := make(chan error, 1)
+			go func() { notified <- c.showNotices(ctx) }()
+			err := c.runPings(ctx)
+			return errors.Join(err, <-notified)
 		}
 
 		m, err := c.member(ctx)
@@ -491,11 +495,12 @@ func startAgain(home string, args ...string) (<-chan error, error) {
 	return done, nil
 }
 
-// ping starts the pings that are due and says what became of those for the members. It waits only
-// when one of them is on its way and never longer than pingWait, or sandboxWait in a sandbox.
+// ping starts the pings and the notifications that are due and says what became of the pings for the
+// members. It waits only when one of them is on its way and never longer than pingWait, or sandboxWait in
+// a sandbox.
 func (c *call) ping(ctx context.Context, members []string, since time.Time) []store.Ping {
 	// The message is stored. A failure here must not look like a failure to send.
-	due, err := c.store.PingsDue(ctx)
+	due, err := c.due(ctx)
 	var broken error
 	if err == nil && len(due) > 0 {
 		_, broken = c.Start(c.home, "wake", "run")
@@ -552,6 +557,9 @@ func (u *catchUp) run(ctx context.Context, c *call) {
 				failed, _ = c.store.Pings(ctx, u.tried, u.since)
 				failed = slices.DeleteFunc(failed, func(p store.Ping) bool { return p.State != store.PingFailed && p.State != store.PingStarted })
 			}
+			if n, e := c.store.Notices(ctx); err != nil && e == nil && n.FailedAt != nil && !n.FailedAt.Before(u.since.Truncate(time.Millisecond)) {
+				failed = append(failed, store.Ping{Member: c.config.Owner})
+			}
 			for _, name := range u.tried {
 				w := u.waits[name]
 				delete(u.waits, name)
@@ -567,7 +575,7 @@ func (u *catchUp) run(ctx context.Context, c *call) {
 			return
 		}
 	}
-	due, err := c.store.PingsDue(ctx)
+	due, err := c.due(ctx)
 	if err != nil {
 		return
 	}

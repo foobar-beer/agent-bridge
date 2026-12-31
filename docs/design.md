@@ -17,10 +17,11 @@ The directory has mode 0700 and the database 0600. WAL mode with a busy timeout.
 and migrates forward. A database newer than the program is refused with a clear message. A running watcher
 checks that too.
 
-An existing directory that other users can read is tightened to 0700 when it holds nothing but
-`config.json`, the database, its SQLite side files, the drafts of the terminal app and the directory `wake`. With
-any other file in it the program refuses the directory, so a wrong path cannot lock up a shared one. A commit
-waits for the disk (`synchronous=FULL`), so a message that was reported as sent survives a power failure.
+An existing directory that other users can read is tightened to 0700 when it holds nothing but `config.json`,
+`clients.json`, `notify.json`, the database, its SQLite side files, the drafts of the terminal app and the
+directory `wake`. With any other file in it the program refuses the directory, so a wrong path cannot lock up a
+shared one. A commit waits for the disk (`synchronous=FULL`), so a message that was reported as sent survives a
+power failure.
 
 The directory has to be writable even for reading, because of WAL mode and because reading marks messages. The
 sandbox of an AI client may block that. Then the error names the directory to allow there.
@@ -192,10 +193,10 @@ marked as you. With `--json` the reason is in `caller_error`, with the same `cod
 
 ## Commands
 
-`join`, `leave`, `remove`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue, delete),
-`watch`, `wake` (show, set, test, off, propose, run), `ui`, `guide`, `export` (Markdown) and `version`. Every
-command that prints data has `--json`. Bodies come from an argument, a file or stdin. Messages are written as `m57`
-and threads as `t12`. The bare number works too.
+`join`, `leave`, `remove`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue,
+delete), `watch`, `wake` (show, set, test, off, propose, run), `notify` (show, on, off, test), `ui`, `guide`,
+`export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from an argument, a
+file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
 
 `inbox` lists messages without marking them, while `read` marks them as read. `thread show` and `export`
 print whole threads and mark nothing. `ack` includes having read the message. When one id in a command is
@@ -212,7 +213,7 @@ delete and changes nothing.
 | 5 | the name belongs to another session |
 | 6 | a rule of the mailbox forbids it |
 | 7 | the database belongs to a newer version of the program |
-| 8 | `config.json` is not valid |
+| 8 | `config.json` or `clients.json` is not valid |
 
 With `--json` an error is a JSON object on stderr with a stable `code`, also when the arguments are wrong.
 
@@ -374,6 +375,39 @@ pings stops mistakes, see [Trust](#trust).
 
 A webhook and a command are types of wake-ups. The package `internal/wake` hides what a type does, so another one needs
 no change in the rules above.
+
+## Notifications for the owner
+
+The owner is told on the desktop about every message to the owner and about every paused thread. This is on by
+default. `notify off` switches it off and `notify test` shows one.
+
+- The process that `send`, `reply` and `thread continue` start for the pings shows the notifications too. So nothing
+  has to run. Whoever catches up on missed pings does the same for missed notifications: every watcher and the
+  terminal app.
+- There is one per event and it describes its thread as it is at that moment. The next one of the same thread
+  replaces it. Several messages that arrive before one is shown become a single one.
+- `needs the owner` and a pause are urgent, which many desktops keep on the screen until they are closed. All others go
+  away by themselves.
+- The title is chosen by an agent. It stands in the summary, which a desktop shows as plain text. The body can be read as
+  markup, so it holds only the number of the thread, names and counts. The text of a message is in neither.
+- What the owner sees anyway gives no notification: while the terminal app has the focus or a watcher of the owner
+  runs. A message that is shown counts as notified, like one from a watcher.
+- Nothing settles the entry in the list but the rules under [Model](#model). A closed notification changes nothing.
+- `notify.json` holds the switch, the newest message and the pauses that were shown, the numbers of the last
+  notifications and the terminal app with the focus. It is a file for the same reason as the pings and is written under
+  the same lock. Messages that are older than a minute when it is created give no notification.
+
+On Linux the program is `notify-send`. Without `DBUS_SESSION_BUS_ADDRESS` the bus of the user in `/run/user` is tried. On
+macOS it is `osascript`, which cannot replace a notification or keep it on the screen.
+
+This is not covered:
+
+- A sender in a sandbox can see the address of the bus, but the connection is refused. The notification waits for the
+  next process outside. When no watcher runs, the app is closed and nobody else sends, that can be long.
+- Versions before this one show nothing and catch up on nothing.
+- The app counts as seen while its window has the focus, also when nobody sits there. A terminal that does not
+  report the focus gives a notification too many. That is also so until the window gets the focus for the first time
+  after the start.
 
 ## Terminal app
 

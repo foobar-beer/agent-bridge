@@ -60,9 +60,14 @@ func ui(*flag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
+		self, err := c.Table.Lookup(c.PID)
+		if err != nil {
+			return err
+		}
 		var missed catchUp
 		return tui.Run(ctx, tui.Options{Store: c.store, Owner: owner, Home: c.home, In: c.Stdin, Out: out, Now: c.Now, MembersEvery: c.Table.PollInterval(),
 			Ping: c.ping, CatchUp: func(ctx context.Context) { missed.run(ctx, c) },
+			Look: func(ctx context.Context, looks bool) error { return c.store.LookAt(ctx, process(self), looks) },
 			Copy: c.copyText})
 	}
 }

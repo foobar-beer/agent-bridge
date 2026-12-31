@@ -137,6 +137,15 @@ hour, then after 2, 4 and so on up to 24 hours. Two pings are at least 2 minutes
 run sends the pings that are due and needs no name. The program starts it by itself after a message.`,
 			caller: true, setup: wakeUp,
 		},
+		{name: "notify", usage: "notify [show | on | off | test]", summary: "Desktop notifications for the owner", caller: true, setup: notifications,
+			details: `
+The owner is notified on the desktop when a message arrives for the owner or a thread is paused.
+That needs no watcher and no open app. The notification names the sender and the title of the
+thread and never the text. A new one replaces the earlier one of the same thread. There is none
+while the app has the focus or a watcher of the owner runs.
+
+off switches them off for good and on again. test shows one now. On Linux they need notify-send of
+libnotify 0.8 or newer, on a Mac nothing.`},
 		{name: "ui", usage: "ui", summary: "Open the terminal app of the owner", setup: ui,
 			details: `
 The app shows every thread live. The owner reads and answers there, starts threads, joins them,

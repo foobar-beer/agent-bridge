@@ -15,6 +15,7 @@ import (
 	"github.com/foobar-beer/agent-bridge/internal/app"
 	"github.com/foobar-beer/agent-bridge/internal/config"
 	"github.com/foobar-beer/agent-bridge/internal/identity"
+	"github.com/foobar-beer/agent-bridge/internal/notify"
 	"github.com/foobar-beer/agent-bridge/internal/proc"
 	"github.com/foobar-beer/agent-bridge/internal/store"
 	"github.com/foobar-beer/agent-bridge/internal/text"
@@ -45,13 +46,15 @@ type Env struct {
 	Now    func() time.Time
 	// Start runs this program again as a process that goes on by itself.
 	Start func(home string, args ...string) (<-chan error, error)
+	// Notify shows a notification on the desktop and returns its number.
+	Notify func(context.Context, notify.Notice) (uint32, error)
 }
 
 // System is the real environment.
 func System() Env {
 	return Env{
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv,
-		Table: proc.System(), PID: os.Getpid(), Parent: os.Getppid(), Now: time.Now, Start: startAgain,
+		Table: proc.System(), PID: os.Getpid(), Parent: os.Getppid(), Now: time.Now, Start: startAgain, Notify: notify.Show,
 	}
 }
 
