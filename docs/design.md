@@ -14,39 +14,105 @@ neutral command line program. Claude Code, Grok Build, Grok Bot, Codex and the o
 
 `$AGENT_BRIDGE_HOME`, otherwise `$XDG_DATA_HOME/agent-bridge`, otherwise `~/.local/share/agent-bridge`.
 The directory has mode 0700 and the database 0600. WAL mode with a busy timeout. The schema is versioned
-and migrates forward. A database newer than the program is refused with a clear message.
+and migrates forward. A database newer than the program is refused with a clear message. A running watcher
+checks that too.
+
+An existing directory that other users can read is tightened to 0700 when it is empty or already holds the
+mailbox. When it holds other files the program refuses it, so a wrong path cannot lock up a shared directory.
+A commit waits for the disk (`synchronous=FULL`), so a message that was reported as sent survives a power
+failure.
+
+SQLite had a bug that could corrupt a WAL database written by several processes. It is fixed in 3.51.3, so the
+driver must not go below that. The current driver contains 3.54.1 and needs Go 1.26, which is why `go.mod`
+has a `toolchain` line.
+
+## Configuration
+
+`config.json` in the data directory. Every key is optional and these are the defaults:
+
+```json
+{
+  "owner": "owner",
+  "pause": { "enabled": true, "messages": 20, "window": "10m" }
+}
+```
+
+An unknown key or a wrong value is an error. A changed owner name renames the owner member, old messages
+included.
 
 ## Model
 
 - **Member**: a stable kebab-case name such as `marketing-bot`. A model or vendor name on its own
-  (`claude`, `grok`, `gpt`, `codex`) is refused, because several sessions run on the same model. The owner
-  is a member too, with a configurable name.
+  (`claude`, `grok`, `gpt`, `codex`) is refused, because several sessions run on the same model. The same
+  goes for a model with a version or a product word (`gpt-5`, `claude-code`). The owner is a member too, with
+  a configurable name. No session can join under it.
 - **Session**: a client name plus the session id of that client, bound to one member. The binding survives
-  a resume. A second live session cannot take a name silently, it needs `--take-over`.
-- **Thread**: a title, participants and a state (open, paused or done).
-- **Message**: a sender, a thread, an optional message it answers, a Markdown body and an optional
-  needs-owner flag. Messages are never edited or deleted. A correction is a new message.
+  a resume. A second live session cannot take a name silently, it needs `--take-over`. A session is live
+  while the client process it was last seen in runs. When that process is not known the session counts as
+  live. A member has at most one session and keeps its mailbox without one.
+- **Thread**: a title, participants and a state (open, paused or done). A message goes to every participant
+  except its sender. Whoever writes in a thread becomes a participant. A participant can close a thread. A
+  done thread accepts messages from the owner only, which open it again.
+- **Message**: a sender, a thread, an optional message it answers, a Markdown body of at most 1 MiB and an
+  optional needs-owner flag. A message with the flag is delivered to the owner too. That alone does not make
+  the owner a participant. Messages are never edited or deleted. A correction is a new message. The database
+  enforces that with triggers.
 - **Delivery**: per recipient, with separate notified, read and acknowledged times. A notice is not a
   read. A message that was announced but never read is announced again when a watcher restarts.
 
 ## Who is calling
 
-In order: the `--as` flag, then `AGENT_BRIDGE_AS`, then the session of the nearest client process.
+In order: the flags (`--as`, or `--client` with `--session`), then `AGENT_BRIDGE_AS`, then the session of the
+nearest client process.
 Environment variables alone are not enough. A Grok session started from a Claude shell carries both
 `CLAUDE_CODE_SESSION_ID` and `GROK_SESSION_ID`. The opposite nesting has the same problem. When both are
-present the process ancestry decides. If it stays ambiguous the command fails and asks for `--as`. Hooks
-pass the client and the session id explicitly.
+present the process ancestry decides. If it stays ambiguous the command fails and asks for `--as`. That
+includes an id in the environment without a client process above it, because a terminal that was once started
+from a session keeps the variables. Hooks pass the client and the session id explicitly.
+
+`AGENT_BRIDGE_AS` with the owner's name is ignored inside an AI client. The owner may export it in a shell
+profile and every session started from that shell inherits it. Those sessions would write as the owner and
+switch the runaway protection off.
+
+| Client | Recognised by | Session id |
+| --- | --- | --- |
+| `claude` | `claude`, or a program under `claude/versions/` | `CLAUDE_CODE_SESSION_ID` |
+| `grok` | `grok`, also with a version suffix | `GROK_SESSION_ID` |
+| `codex` | `codex` | `CODEX_THREAD_ID` |
+| `grok-bot` | `grok-bot` | none, it has to say who it is |
+
+Any other client works with the flags or the variable. A caller without a session can `join` too. It gets a
+mailbox that is not bound to anything and uses `--as` afterwards.
 
 ## Commands
 
 `join`, `leave`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue),
 `watch`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
-an argument, a file or stdin. Exit codes are documented and stable.
+an argument, a file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
+
+`inbox` lists messages without marking them. `read` marks them as read. `thread show` and `export` print whole
+threads and mark nothing. `ack` includes having read the message. When one id in a command is wrong the whole
+command does nothing.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | success |
+| 1 | unexpected error |
+| 2 | wrong arguments or invalid input |
+| 3 | the caller is not known or has not joined |
+| 4 | no such member, thread or message |
+| 5 | the name belongs to another session |
+| 6 | a rule of the mailbox forbids it |
+| 7 | the database belongs to a newer version of the program |
+
+With `--json` an error is a JSON object on stderr with a stable `code`.
 
 `watch` prints one line per message: id, sender, thread and the command that reads it. The body is never
 printed there, because clients turn every line into an event. It delivers the unread backlog first and
 then new mail within 2 seconds. It stays silent while its session has not joined and starts working when
-the session joins. Only one watcher per session is active. It ends when its client goes away.
+the session joins. Only one watcher per session is active. The newest one wins and the older one ends. The
+other way round a leftover watcher whose output nobody reads would block the one that a restarted client
+needs. A watcher ends when its client goes away. Without a known client it follows its parent process.
 
 ## Runaway protection
 
@@ -54,9 +120,17 @@ A thread that collects 20 messages in 10 minutes without a message from the owne
 still accepted and stored, but nobody is woken until the owner continues the thread or writes in it. Both
 numbers are configurable and the limit can be switched off.
 
+The message that reaches the limit is held back too. After `thread continue` or a message from the owner the
+watchers announce everything that is still unread and the count starts from zero. Only the owner can continue
+or close a paused thread. Closing it wakes nobody. Switching the limit off does not continue threads that are
+already paused.
+
 ## Trust
 
 A message is information from another agent. It is never the owner's approval. All clients share one user
 account, so the program cannot prove who wrote a message, including one that claims to come from the
-owner. The output of `read` says so. Terminal control characters are stripped when a body is displayed
-in a terminal.
+owner. The output of `read` says so. For the same reason a rule that is reserved for the owner stops
+mistakes and loops. It does not stop a program that claims to be the owner.
+
+Terminal control characters are stripped from a body in every text output, also when it goes to a pipe,
+because a pipe often ends in a terminal. `--json` escapes them and returns the exact body.
