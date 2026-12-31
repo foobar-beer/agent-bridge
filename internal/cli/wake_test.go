@@ -1,0 +1,176 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const wakeURL, wakeSecret = "https://127.0.0.1:1/hook/half-of-it", "other-half"
+
+func TestTheOwnerManagesPings(t *testing.T) {
+	s := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), parent: shell}
+	all := ""
+	run := func(code int, want string, args ...string) {
+		t.Helper()
+		got, out, errOut := s.run(args...)
+		all += out + errOut
+		if got != code || !strings.Contains(out+errOut, want) {
+			t.Errorf("%q: exit code %d, want %d with %q:\n%s%s", args, got, code, want, out, errOut)
+		}
+	}
+	run(0, "", "join", "bot", "--no-session")
+	run(0, "", "join", "writer", "--no-session")
+	run(0, "bot     off", "wake", "--as", "owner")
+
+	s.input = wakeURL + "\n" + wakeSecret + "\n"
+	run(6, "only the owner", "wake", "set", "bot", "--as", "writer")
+	run(4, "has to join first", "wake", "set", "nobody", "--as", "owner")
+	// Whoever puts the URL into the arguments does not get it repeated.
+	run(2, "never arguments", "wake", "set", "bot", wakeURL, "--as", "owner")
+	run(2, "Leave out --url", "wake", "set", "bot", "--url", wakeURL, "--as", "owner")
+	run(2, "unknown flag --wake-url", "join", "bot", "--wake-url="+wakeURL)
+	run(2, "needs no argument", "wake", "propose", wakeURL, "--as", "bot")
+	run(2, "no such action", "wake", wakeURL, "--as", "owner")
+	run(0, "bot is pinged at https://127.0.0.1:1/…", "wake", "set", "bot", "--as", "owner")
+	run(0, "wake test bot --as owner", "wake", "set", "bot", "--as", "owner")
+	for _, input := range []string{"", wakeURL, "http://127.0.0.1/half\n" + wakeSecret} {
+		s.input = input
+		run(2, "", "wake", "set", "bot", "--as", "owner")
+	}
+	for _, action := range []string{"test", "off"} {
+		run(6, "only the owner", "wake", action, "bot", "--as", "writer")
+	}
+	run(6, "only the owner", "wake", "show", "--as", "writer")
+
+	run(0, "bot     active  https://127.0.0.1:1/…  never", "wake", "show", "--as", "owner")
+	run(0, `"auth": "hmac"`, "wake", "show", "--json", "--as", "owner")
+	run(1, "no connection", "wake", "test", "bot", "--as", "owner")
+	run(1, "no connection", "wake", "test", "bot", "--as", "owner", "--json")
+	run(0, "none     ping", "who")
+	run(0, `"ping": "active"`, "who", "--json")
+
+	// Without a process the sender hears that there was no ping. The message is sent.
+	run(0, "bot could not be pinged", "send", "--as", "writer", "--to", "bot", "--title", "One", "x")
+	started := []string{}
+	s.started = &started
+	begin := time.Now()
+	run(0, "A ping for bot is on its way", "send", "--as", "writer", "--thread", "t1", "x")
+	if d := time.Since(begin); d < pingWait || d > pingWait+2*time.Second {
+		t.Errorf("a sender waited %s for a ping without a result", d)
+	}
+	run(0, `"state": "started"`, "send", "--as", "writer", "--thread", "t1", "x", "--json")
+	run(1, "was not sent: no connection", "wake", "run")
+	run(0, "wake", "help", "wake")
+	if got := strings.Join(started, "|"); got != "wake run|wake run" {
+		t.Errorf("the started processes are %q", got)
+	}
+
+	run(0, "are deleted here", "wake", "off", "bot", "--as", "owner")
+	run(0, "had no ping", "wake", "off", "bot", "--as", "owner")
+	run(4, "has no ping", "wake", "test", "bot", "--as", "owner")
+	run(0, "bot has no watcher now", "send", "--as", "writer", "--thread", "t1", "x")
+	if len(started) != 2 {
+		t.Errorf("a process was started for a ping that is switched off: %q", started)
+	}
+	if strings.Contains(all, "half") {
+		t.Errorf("the URL or the secret was printed:\n%s", all)
+	}
+}
+
+// A watcher whose processes reach no network leaves the pings to others more and more.
+func TestCatchingUpBacksOff(t *testing.T) {
+	s := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), parent: shell, input: wakeURL + "\n" + wakeSecret + "\n"}
+	for _, args := range [][]string{
+		{"join", "bot", "--no-session"}, {"join", "writer", "--no-session"}, {"wake", "set", "bot", "--as", "owner"},
+		{"send", "--as", "writer", "--to", "bot", "--title", "One", "x"},
+	} {
+		if code, _, errOut := s.run(args...); code != 0 {
+			t.Fatal(errOut)
+		}
+	}
+	starts := 0
+	result := make(chan error, 1)
+	c := &call{Env: Env{Table: machine, Now: time.Now, Getenv: func(k string) string { return map[string]string{"AGENT_BRIDGE_HOME": s.home}[k] },
+		Start: func(string, ...string) (<-chan error, error) { starts++; return result, nil }}}
+	if err := c.open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer c.store.Close()
+	var u catchUp
+	step := func(want int, err error, wait time.Duration) {
+		t.Helper()
+		u.run(context.Background(), c)
+		u.run(context.Background(), c) // The first one still runs.
+		if starts != want {
+			t.Fatalf("%d processes were started, want %d", starts, want)
+		}
+		if err == nil {
+			return
+		}
+		result <- err
+		u.run(context.Background(), c)
+		if left := time.Until(u.waits["bot"].until); left > wait || left < wait-time.Second {
+			t.Errorf("the next try is in %s, want %s", left, wait)
+		}
+		u.waits["bot"] = pause{misses: u.waits["bot"].misses, until: time.Now()}
+	}
+	miss := errors.New("exit status 1")
+	step(1, miss, 15*time.Second)
+	step(2, miss, 30*time.Second)
+	step(3, miss, time.Minute)
+
+	// Another member that waits does not have to wait for this one.
+	u.waits["bot"] = pause{misses: 3, until: time.Now().Add(time.Hour)}
+	for _, args := range [][]string{
+		{"join", "second", "--no-session"}, {"wake", "set", "second", "--as", "owner"}, {"send", "--as", "writer", "--to", "second", "--title", "Two", "x"},
+	} {
+		if code, _, errOut := s.run(args...); code != 0 {
+			t.Fatal(errOut)
+		}
+	}
+	step(4, nil, 0)
+	if strings.Join(u.tried, " ") != "second" {
+		t.Errorf("a process was started for %q", u.tried)
+	}
+}
+
+func TestABotProposesItsURL(t *testing.T) {
+	s := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), parent: inGrokBot}
+	run := func(parent int, input, want string, args ...string) string {
+		t.Helper()
+		s.parent, s.input = parent, input
+		code, out, errOut := s.run(args...)
+		if code != 0 || !strings.Contains(out, want) || strings.Contains(out+errOut, "half") {
+			t.Errorf("%q: exit code %d, want %q:\n%s%s", args, code, want, out, errOut)
+		}
+		return out
+	}
+	run(inGrokBot, "", "is bot", "join", "bot", "--client", "grok-bot", "--session", "bot")
+	run(inGrokBot, wakeURL+"\n", "waits for the owner", "wake", "propose", "--as", "bot")
+	run(shell, "", "bot   waits for your confirmation  https://127.0.0.1:1/…", "wake", "--as", "owner")
+	run(shell, "", "agent-bridge wake set bot --as owner", "who")
+	if out := run(inGrokBot, "", "bot proposed a wake URL", "who"); strings.Contains(out, "wake set") {
+		t.Errorf("an agent gets the command of the owner:\n%s", out)
+	}
+	// Only the secret is missing. A URL in its place is a mistake.
+	s.input = wakeURL
+	if code, _, errOut := s.run("wake", "set", "bot", "--as", "owner"); code != 2 || !strings.Contains(errOut, "probably the URL") || strings.Contains(errOut, "half") {
+		t.Errorf("exit code %d: %s", code, errOut)
+	}
+	run(shell, wakeSecret, "bot is pinged at https://127.0.0.1:1/…", "wake", "set", "bot", "--as", "owner")
+	run(inGrokBot, wakeURL, "already", "wake", "propose", "--as", "bot")
+	run(inGrokBot, "https://localhost/half", "keeps working until then", "wake", "propose", "--as", "bot")
+	run(shell, "", "active, a new URL waits for your confirmation  https://127.0.0.1:1/…", "wake", "--as", "owner")
+
+	// Another session of Grok Bot under the same name.
+	run(inGrokBot, "", "repeat the join with --take-over", "join", "bot", "--client", "grok-bot", "--session", "bot")
+	run(inGrokBot, "", "The ping of bot is stopped", "join", "bot", "--client", "grok-bot", "--session", "bot", "--take-over")
+	run(shell, "", "stopped, another session has the name", "wake", "--as", "owner")
+	run(shell, "", "The ping of bot is stopped", "who")
+	// The owner enters both by hand.
+	run(shell, "https://localhost/half\n"+wakeSecret, "bot is pinged at https://localhost/…", "wake", "set", "bot", "--as", "owner")
+}

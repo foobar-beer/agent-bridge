@@ -350,7 +350,7 @@ func (m *model) viewForm(width, height int) ([]string, *tea.Cursor) {
 		if f.receives(a.Name) {
 			box = "[x]"
 		}
-		line := m.fit(columns(box, a.Name, text.Client(a.Client), text.Presence(a.Presence), text.Watcher(a.Watcher)), width)
+		line := m.fit(columns(box, a.Name, text.Client(a.Client), text.Presence(a.Presence), text.Watcher(a)), width)
 		if f.field == fieldTo && i == f.at {
 			line = reverse.Render(line)
 		}

@@ -169,6 +169,10 @@ func (s *Store) Remove(ctx context.Context, by Member, req RemoveRequest) (Remov
 			if err := removeMember(ctx, tx, m.ID, m.Name); err != nil {
 				return err
 			}
+			// Before the commit, so that a new member with the name never inherits a ping.
+			if err := s.dropWake(m.Name); err != nil {
+				return err
+			}
 		}
 		res.Removed = true
 		return nil

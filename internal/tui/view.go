@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/foobar-beer/agent-bridge/internal/app"
+	"github.com/foobar-beer/agent-bridge/internal/store"
 	"github.com/foobar-beer/agent-bridge/internal/text"
 )
 
@@ -155,6 +157,9 @@ func (m *model) status() string {
 		return bold.Render(oneLine(m.notice))
 	case m.loadFail != "":
 		return alert.Render(oneLine(m.loadFail))
+	}
+	if m.at == inList && slices.ContainsFunc(m.members, func(v store.MemberStatus) bool { return text.PingNotice(v) != "" }) {
+		return bold.Render("A ping waits for you, m shows it") + faint.Render("  enter open  n new  ? keys  q quit")
 	}
 	hints := "enter open  n new  b everybody  m members  d done  c continue  ? keys  q quit"
 	switch {

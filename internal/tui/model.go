@@ -181,6 +181,7 @@ func (m *model) loadMembers() tea.Cmd {
 	m.membersLoading = true
 	return func() tea.Msg {
 		list, err := m.store.Members(m.ctx)
+		m.opt.CatchUp(m.ctx)
 		return membersMsg{list, err}
 	}
 }
@@ -262,7 +263,8 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 			after = msg.after(m)
 		}
 		if m.quitting {
-			return m.quit()
+			// What follows can be a change too, such as the ping after a message.
+			return tea.Batch(after, m.quit())
 		}
 		return tea.Batch(after, m.load(true))
 	case tea.KeyPressMsg:
@@ -469,7 +471,11 @@ func (m *model) askState(t store.ThreadStatus, done bool) tea.Cmd {
 			what = fmt.Sprintf("Open t%d again?", t.ID)
 		}
 		m.ask = &question{lines: []string{what}, yes: m.change(func() doneMsg {
-			return doneMsg{notice: fmt.Sprintf("t%d is open.", t.ID), err: m.store.Continue(m.ctx, m.me, t.ID)}
+			since := m.opt.Now()
+			if err := m.store.Continue(m.ctx, m.me, t.ID); err != nil {
+				return doneMsg{err: err}
+			}
+			return doneMsg{notice: fmt.Sprintf("t%d is open.", t.ID), after: func(m *model) tea.Cmd { return m.wakeUp(t.Participants, since) }}
 		})}
 	}
 	return nil
@@ -529,11 +535,31 @@ func (m *model) leaveChat() {
 	}
 }
 
+// wakeUp pings the members that need it and adds to the notice what became of that.
+func (m *model) wakeUp(members []string, since time.Time) tea.Cmd {
+	said := m.notice
+	return m.start(m.change(func() doneMsg {
+		pings := m.opt.Ping(m.ctx, members, since)
+		return doneMsg{after: func(m *model) tea.Cmd {
+			// Something else may have been said meanwhile.
+			if len(pings) > 0 && m.notice == said {
+				lines := []string{said}
+				for _, p := range pings {
+					lines = append(lines, text.Ping(p))
+				}
+				m.say("%s", strings.Join(lines, " "))
+			}
+			return nil
+		}}
+	}))
+}
+
 // send stores a message. The draft is removed only after that, so a failure keeps the text.
 func (m *model) send(req store.SendRequest, draft string, after func(*model, store.SendResult) tea.Cmd) tea.Cmd {
 	m.sending = true
 	m.say("Sending …")
 	return m.start(m.change(func() doneMsg {
+		since := m.opt.Now()
 		res, err := m.store.Send(m.ctx, req)
 		if err != nil {
 			return doneMsg{err: err, after: func(m *model) tea.Cmd { m.sending = false; return nil }}
@@ -543,7 +569,7 @@ func (m *model) send(req store.SendRequest, draft string, after func(*model, sto
 			m.keep(draft, store.Draft{})
 			var asleep []string
 			for _, v := range m.members {
-				if v.Watcher == store.NoSession && !v.Owner && slices.Contains(res.To, v.Name) {
+				if v.Watcher == store.NoSession && v.Ping != store.PingActive && !v.Owner && slices.Contains(res.To, v.Name) {
 					asleep = append(asleep, v.Name)
 				}
 			}
@@ -551,7 +577,7 @@ func (m *model) send(req store.SendRequest, draft string, after func(*model, sto
 			if len(asleep) > 0 {
 				m.say("Sent m%d. No watcher, so not woken: %s", res.ID, strings.Join(asleep, ", "))
 			}
-			return after(m, res)
+			return tea.Batch(m.wakeUp(res.To, since), after(m, res))
 		}}
 	}))
 }

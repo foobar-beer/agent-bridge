@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/foobar-beer/agent-bridge/internal/store"
@@ -31,9 +32,51 @@ func Presence(p store.Presence) string {
 	return string(p)
 }
 
-// Watcher says whether a member has a watcher.
-func Watcher(p store.Presence) string {
-	return map[store.Presence]string{store.Live: "yes", store.Unknown: "maybe", store.NoSession: "no"}[p]
+// Watcher says whether a member has a watcher or is pinged instead.
+func Watcher(m store.MemberStatus) string {
+	if m.Ping == store.PingActive && m.Watcher == store.NoSession {
+		return "ping"
+	}
+	return map[store.Presence]string{store.Live: "yes", store.Unknown: "maybe", store.NoSession: "no"}[m.Watcher]
+}
+
+// PingNotice says what the owner has to do about the ping of a member. It is empty when there is
+// nothing to do.
+func PingNotice(m store.MemberStatus) string {
+	switch {
+	case m.PingProposed:
+		return m.Name + " proposed a wake URL. It is not used before the owner confirms it."
+	case m.Ping == store.PingStopped:
+		return "The ping of " + m.Name + " is stopped, because another session has the name now."
+	}
+	return ""
+}
+
+// Ping tells a sender what became of the ping of a recipient.
+func Ping(p store.Ping) string {
+	at := ""
+	if p.At != nil {
+		if at = p.At.Local().Format("15:04"); time.Until(*p.At).Abs() > 12*time.Hour {
+			at = p.At.Local().Format("2006-01-02 15:04")
+		}
+	}
+	switch p.State {
+	case store.Pinged:
+		return fmt.Sprintf("%s was pinged (%s).", p.Member, Clean(p.Detail))
+	case store.PingUnanswered:
+		return fmt.Sprintf("%s was pinged, but it may not wake up (%s).", p.Member, Clean(p.Detail))
+	case store.PingStarted:
+		return fmt.Sprintf("A ping for %s is on its way. Its result is not known yet.", p.Member)
+	case store.PingScheduled:
+		return fmt.Sprintf("The next ping for %s is planned for %s, because the last one was a moment ago. It is left out when %[1]s looks at its inbox before.", p.Member, at)
+	case store.PingedBefore:
+		return fmt.Sprintf("%s was pinged at %s already and has not looked at its inbox since. It gets no new ping now.", p.Member, at)
+	}
+	s := fmt.Sprintf("%s could not be pinged: %s. It sees the message at its next inbox check.", p.Member, Clean(p.Detail))
+	if at != "" {
+		s += " The next try is possible from " + at + "."
+	}
+	return s
 }
 
 // Client is the name of the client in a list.

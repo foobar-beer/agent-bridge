@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/foobar-beer/agent-bridge/internal/app"
 	"github.com/foobar-beer/agent-bridge/internal/store"
 	"github.com/foobar-beer/agent-bridge/internal/text"
 )
@@ -182,18 +183,24 @@ func (m *model) viewMembers(width, height int) []string {
 		return m.fit(fmt.Sprintf("  %s  %s  %s  %s  %s  %s", m.fit(a, name), m.fit(b, client), m.fit(c, 10), m.fit(d, 7), m.fit(e, 6), f), width)
 	}
 	lines = append(lines, faint.Render(columns("NAME", "CLIENT", "SESSION", "WATCHER", "UNREAD", "LAST SEEN")))
-	at, room := m.memberAt(agents), max(1, height-len(lines)-2)
+	var notices []string
+	for _, v := range agents {
+		if notice := text.PingNotice(v); notice != "" {
+			notices = append(notices, m.fit(notice, width), m.fit(fmt.Sprintf("  In a terminal: %s wake set %s --as %s", app.Name, v.Name, m.me.Name), width))
+		}
+	}
+	at, room := m.memberAt(agents), max(1, height-len(lines)-2-len(notices))
 	top := min(max(0, at-room/2), max(0, len(agents)-room))
 	for i := top; i < min(len(agents), top+room); i++ {
 		v, seen := agents[i], ""
 		if v.LastSeen != nil {
 			seen = v.LastSeen.Local().Format("2006-01-02 15:04")
 		}
-		line := columns(v.Name, text.Client(v.Client), text.Presence(v.Presence), text.Watcher(v.Watcher), fmt.Sprint(v.Unread), seen)
+		line := columns(v.Name, text.Client(v.Client), text.Presence(v.Presence), text.Watcher(v), fmt.Sprint(v.Unread), seen)
 		if i == at {
 			line = reverse.Render("▌" + line[1:])
 		}
 		lines = append(lines, line)
 	}
-	return append(lines, "", faint.Render(owner))
+	return append(append(lines, "", faint.Render(owner)), notices...)
 }

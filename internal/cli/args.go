@@ -33,7 +33,7 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 		}
 		f := fs.Lookup(name)
 		if f == nil {
-			return nil, usagef("unknown flag %s (put -- before text that starts with a hyphen)", args[i])
+			return nil, usagef("unknown flag --%s (put -- before text that starts with a hyphen)", name)
 		}
 		boolean, ok := f.Value.(interface{ IsBoolFlag() bool })
 		switch {

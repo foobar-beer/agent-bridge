@@ -15,6 +15,7 @@ import (
 
 	"github.com/foobar-beer/agent-bridge/internal/config"
 	"github.com/foobar-beer/agent-bridge/internal/store"
+	"github.com/foobar-beer/agent-bridge/internal/wake"
 )
 
 // screen is the app on a real mailbox. The agents write through a second connection, as they do in
@@ -29,6 +30,8 @@ type screen struct {
 	// held keeps commands instead of running them while hold is set.
 	hold bool
 	held []tea.Cmd
+	// pinged holds the members of every request for pings.
+	pinged []string
 }
 
 func newScreen(t *testing.T) *screen {
@@ -68,7 +71,14 @@ func (s *screen) start() *screen {
 	s.check(err)
 	drafts, err := db.Drafts()
 	s.check(err)
-	s.model = newModel(s.Context(), Options{Store: db, Owner: owner, Now: func() time.Time { return s.now }, MembersEvery: time.Second}, drafts)
+	s.model = newModel(s.Context(), Options{Store: db, Owner: owner, Now: func() time.Time { return s.now }, MembersEvery: time.Second,
+		Ping: func(ctx context.Context, members []string, since time.Time) []store.Ping {
+			s.pinged = append(s.pinged, strings.Join(members, " "))
+			list, err := db.Pings(ctx, members, since)
+			s.check(err)
+			return list
+		},
+		CatchUp: func(context.Context) {}}, drafts)
 	s.model.tick = func() tea.Cmd { return nil }
 	s.quit = false
 	s.do(s.model.Init())
@@ -521,6 +531,35 @@ func TestAReplyCanStartBeforeTheThreadIsLoaded(t *testing.T) {
 	s.write("done")
 	s.release()
 	s.shows("Answer m1 from alpha", "done")
+}
+
+func TestTheAppPingsAlsoWhenTheOwnerQuits(t *testing.T) {
+	s := newScreen(t)
+	s.post("alpha", store.SendRequest{To: []string{"beta"}, Title: "Talk", Body: "x"})
+	method := wake.Method{Type: wake.Webhook, URL: "https://example.com/hook", Secret: "secret"}
+	s.start()
+	s.check(s.agents.SetPing(t.Context(), s.me, "beta", method, ""))
+	beta, err := s.agents.MemberByName(t.Context(), "beta")
+	s.check(err)
+	_, _, err = s.agents.ProposePing(t.Context(), beta, "https://example.com/new")
+	s.check(err)
+	s.do(s.loadMembers())
+	s.shows("A ping waits for you, m shows it")
+	s.press("m")
+	s.shows("ping", "beta proposed a wake URL", "agent-bridge wake set beta --as owner")
+	s.press("esc", "enter", "r")
+	s.write("text")
+	s.press("ctrl+s")
+	s.shows("Sent m2. No watcher, so not woken: alpha A ping for beta is on its way")
+
+	// Continuing a thread wakes too, also when the app ends right after it.
+	s.press("esc", "d", "y")
+	s.hold = true
+	s.press("c", "y", "q")
+	s.shows("Finishing")
+	s.release()
+	s.same("the app ended", s.quit, true)
+	s.same("requests for pings", s.pinged, []string{"alpha beta", "alpha beta owner"})
 }
 
 func TestUnsentTextIsKept(t *testing.T) {

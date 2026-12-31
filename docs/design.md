@@ -8,7 +8,7 @@ neutral command line program. Claude Code, Grok Build, Grok Bot, Codex and the o
 - One static Go binary, no cgo, no daemon. SQLite through a pure Go driver. The terminal app uses Bubble Tea.
 - Linux and macOS. Nothing in the core may depend on one particular AI client.
 - The program name comes from a single constant, so a rename touches one place.
-- It never contacts the network, except for an explicitly configured webhook.
+- It never contacts the network, except for a webhook that the owner set for a member, see [Pings](#pings).
 
 ## Storage
 
@@ -18,9 +18,9 @@ and migrates forward. A database newer than the program is refused with a clear 
 checks that too.
 
 An existing directory that other users can read is tightened to 0700 when it holds nothing but
-`config.json`, the database, its SQLite side files and the drafts of the terminal app. With any other file in it the program refuses the
-directory, so a wrong path cannot lock up a shared one. A commit waits for the disk (`synchronous=FULL`), so
-a message that was reported as sent survives a power failure.
+`config.json`, the database, its SQLite side files, the drafts of the terminal app and the directory `wake`. With
+any other file in it the program refuses the directory, so a wrong path cannot lock up a shared one. A commit
+waits for the disk (`synchronous=FULL`), so a message that was reported as sent survives a power failure.
 
 The directory has to be writable even for reading, because of WAL mode and because reading marks messages. The
 sandbox of an AI client may block that. Then the error names the directory to allow there.
@@ -41,7 +41,8 @@ has a `toolchain` line.
 ```
 
 An unknown key or a wrong value is an error with exit code 8. A changed owner name renames the owner
-member, old messages included.
+member, old messages included. Pings are not in this file. A program of version 0.1.0 would stop at the new key
+and the file would contain a secret.
 
 ## Model
 
@@ -99,6 +100,8 @@ and announces nothing until that joins again.
 all members whose session is away. A member that is live or maybe live is never among them. A member with a
 running watcher counts as live here, whatever is known about its session. A member without a session has to be
 named, because it may be used with `--as`.
+
+The ping of a member goes with it, including the secret. Whoever joins under the name later has none.
 
 Without `--yes` the command changes nothing when something would be lost. That is a conversation, an unread
 message or the name of a session that may still be live. It says what would go, with the threads and the others in
@@ -182,7 +185,7 @@ marked as you. With `--json` the reason is in `caller_error`, with the same `cod
 ## Commands
 
 `join`, `leave`, `remove`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue, delete),
-`watch`, `ui`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
+`watch`, `wake` (show, set, test, off, propose, run), `ui`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
 an argument, a file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
 
 `inbox` lists messages without marking them, while `read` marks them as read. `thread show` and `export`
@@ -217,6 +220,122 @@ With `--json` every line is one object. Its `type` is `message` or `pause` and t
 types have `thread_id`, `thread_title`, `needs_owner` (always false for a pause) and `read`, the command
 that shows more. A `message` also has `id` and `from`. A `pause` has `continue`, the command that continues
 the thread.
+
+## Pings
+
+A client such as Grok Bot runs no watcher, so nothing wakes it when mail arrives. The owner can set a ping for such
+a member. It is an HTTPS request to a wake URL of the service behind it. Without that setting nothing ever leaves
+the machine.
+
+A wake URL belongs to one session of the client. So every member has a URL, a secret, a timing and a failure state
+of its own. A ping that is slow or broken does not hold up the others.
+
+### Setting a ping
+
+A bot knows its URL and not its secret. `wake propose` stores the URL of the calling member as a proposal. Nothing is
+ever sent to it. The owner confirms it with `wake set NAME`, which shows the member and the host and asks for the
+secret. Without a proposal, or with `--new-url`, it asks for the URL too. A member has to join before. Outside of a
+terminal it reads the URL and the secret as two lines from standard input, or only the secret for a proposed URL.
+There is no flag for either, because the arguments of a process and the history of a shell can be read. What a bot
+or a person puts into the own shell command, as with `echo URL |`, is out of reach of the program.
+
+A proposal never changes a ping that is active. The old URL is used until the owner confirms the new one. When a
+newer proposal arrives while the owner types the secret, the one that was shown is confirmed and the newer one waits.
+
+Only the owner can set, test, show and switch off a ping. `wake show` lists every member as `active`, `waiting for your
+confirmation`, `stopped` or `off`. `who` and the terminal app say when a proposal waits or a ping stopped. The command
+for it is printed only in a plain terminal, so no agent gets it served. `wake off` also declines a proposal.
+
+### When the session changes
+
+The program remembers which session had the name when the ping was set. When the name has another one or none, the
+ping is stopped, because it would wake the wrong session. `join` tells the new session, `who` and `wake show` tell the
+owner. The mail that waits is not forgotten. It causes a ping after the owner has set the new one. A proposal of the
+session before is void. When the first session gets its name back, its ping works again.
+
+Grok Bot publishes no session id, so two of its sessions can join with the same one. Then only `--take-over` shows
+that it is a new session, which stops the ping too. Without it the program cannot see the difference. So `join` says
+that there is a ping and asks a new session to repeat the command with `--take-over`. The text for a new bot in the
+README avoids this, because its session id contains the time.
+
+### What leaves the machine
+
+The request is a POST with the body `{}`. It contains no text, title, name or number. The service still learns the
+address of the machine, the program name `agent-bridge` as the user agent and the time, so it knows when mail
+arrived. The program looks at the status of the answer and ignores the rest.
+
+The header `X-Hub-Signature-256` contains the HMAC-SHA256 of the body, as GitHub does it. The secret stays on the
+machine that way. The body is always the same and so is the signature. Whoever could read a request could send it
+again, but https protects it. With `--bearer` the secret itself goes into the `Authorization` header, for a service
+that takes no signature. Only https addresses are accepted. A redirect is an error, so the signature goes to no
+other address. A request may take 10 seconds. A proxy from the environment is used.
+
+### When a member is pinged
+
+A ping is due when a message waits that a watcher would announce and the member has no watcher. The same rules
+hold, so a paused thread causes none until it continues. A message that a watcher announced before needs none
+either. A watcher that cannot be judged because it is in another sandbox counts as running.
+
+Every ping can cost the owner usage. So these rules keep them few:
+
+- After a ping there is no other one until the member looks at its inbox. `inbox` counts as a look. `read` and
+  `ack` count too, but only `inbox` shows that the member knows about all of its messages. What it saw there and
+  left unread causes no ping later.
+- A member that does not look is pinged again after 1 hour, then after 2, 4 and so on up to 24 hours. That happens
+  only while mail still waits.
+- Two pings are at least 2 minutes apart. A message that comes in between waits for the rest of that time. When the
+  member looks before, there is no ping.
+- After an answer that is an error the next try comes after 1 minute, then after 2, 4 and so on up to 24 hours.
+  When nothing was sent, because there is no network, it may follow after 15 seconds.
+- A request without an answer counts like a ping, because it may have woken the member.
+
+Messages that were there before the first ping was set cause none. A ping that is set again keeps those that waited
+and forgets the failures. `wake test` sends one request in any case and changes nothing in these rules.
+
+### Who sends it
+
+There is no daemon. The process that stores a message starts `agent-bridge wake run` as a process of its own, which
+goes on when the sender ends. The sender waits at most 1 second to say what came of it. The message is stored
+before, so a ping never makes sending fail. `send`, `reply`, `thread continue` and the terminal app do this. The
+arguments of that process are always the same two words.
+
+`wake run` takes over a ping in the write lock of the database, so two senders cannot send it twice. Several pings
+go out at the same time. It waits up to 2 minutes when a ping is due only then and checks again before it sends. When
+it is stopped, others can take the ping over 30 seconds later.
+
+A ping can be missed, for example because the sender sits in a sandbox without a network or because its processes
+are killed when it ends. Then the next one sends it that notices: any later `send`, `reply` or `thread continue`,
+any running watcher and the open terminal app. The last two look every 2 seconds on Linux and every 10 seconds on
+macOS. When their attempts reach no network they try less and less often, at most 10 minutes apart.
+
+This is not covered:
+
+- When nobody sends anything, no watcher runs and the app is closed, a missed ping and a repetition stay out. So the
+  member should still check its inbox on its own now and then. `wake run` can also be started by a timer.
+- Programs of version 0.1.0 know no pings. Their messages cause one as soon as a newer program notices them. An
+  `inbox` with such a program does not count as a look.
+- When a process is killed after it sent a ping and before it stored that, the member gets a second one.
+- An accepted ping says that the service took it. Whether the member woke up shows only when it looks.
+- Whoever runs `inbox --as NAME` for a member looks in its place.
+
+`send` says for every recipient with a ping what happened. The JSON has a list `pings` with a `member`, a `state` and
+for some states `at` and `detail`. These states are stable: `pinged`, `unanswered` (sent, but no answer came),
+`started` (no result after 1 second), `scheduled` (`at` is the time), `pinged_before` (not looked since the ping at
+`at`) and `failed` (`at` is the next possible try). `who` and the app show `ping` in the column of the watcher and the
+JSON has `ping` with `active`, `stopped` or `off` and `ping_proposed`.
+
+### Storage of the secret
+
+Each member with a ping or a proposal has a file `wake/NAME.json` in the data directory, with the URL, the secret and
+the state of its ping. The file has mode 0600 and the directory 0700. When other users can open one of them, the ping
+is not used and the message names the `chmod` that helps. No output contains the secret or more of the URL than its
+host. They are files and no table, because a new schema version would end the running watchers of an older program.
+
+An agent runs under the same user account and could read or change the file. The rule that only the owner manages
+pings stops mistakes, see [Trust](#trust).
+
+A webhook is one type of wake-up. The package `internal/wake` hides what a type does, so another one, such as a local
+command, needs no change in the rules above.
 
 ## Terminal app
 

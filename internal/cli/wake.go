@@ -1,0 +1,441 @@
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/charmbracelet/x/term"
+
+	"github.com/foobar-beer/agent-bridge/internal/app"
+	"github.com/foobar-beer/agent-bridge/internal/store"
+	"github.com/foobar-beer/agent-bridge/internal/text"
+	"github.com/foobar-beer/agent-bridge/internal/wake"
+)
+
+const (
+	// pingWait is how long a sender waits to hear what became of a ping. The ping itself goes on in a
+	// process of its own.
+	pingWait = time.Second
+	// A process that keeps running and reaches no network tries again after missFirst. The time doubles
+	// up to missLongest.
+	missFirst   = 15 * time.Second
+	missLongest = 10 * time.Minute
+)
+
+func wakeUp(fs *flag.FlagSet) runner {
+	bearer := fs.Bool("bearer", false, "for set: send the secret itself instead of a signature")
+	newURL := fs.Bool("new-url", false, "for set: ask for a URL although the member proposed one")
+	url := fs.String("url", "", "not accepted, the URL is asked for or read from standard input")
+	return func(ctx context.Context, c *call, args []string) error {
+		if len(args) == 0 {
+			args = []string{"show"}
+		}
+		action, args := args[0], args[1:]
+		if (*bearer || *newURL) && action != "set" {
+			return usagef("--bearer and --new-url belong to wake set")
+		}
+		// Arguments can be read by other programs and stay in the history of the shell.
+		if *url != "" {
+			return usagef("the URL gives access, so it is no argument. Leave out --url, the command asks for the URL or reads it from standard input")
+		}
+		switch action {
+		case "show", "run":
+			if len(args) > 0 {
+				return usagef("wake %s needs no argument", action)
+			}
+		case "propose":
+			// What is wrong here may be the URL, so it is not repeated.
+			if len(args) > 0 {
+				return usagef("wake propose reads the URL from standard input and needs no argument")
+			}
+		case "set", "test", "off":
+			if len(args) != 1 {
+				return usagef("wake %s needs one member name and nothing else. The URL and the secret are never arguments, set asks for them", action)
+			}
+		default:
+			return usagef("wake has no such action, use show, set, test, off, propose or run")
+		}
+		if action == "run" {
+			if err := c.open(ctx); err != nil {
+				return err
+			}
+			return c.runPings(ctx)
+		}
+
+		m, err := c.member(ctx)
+		if err != nil {
+			return err
+		}
+		switch action {
+		case "set":
+			return c.setPing(ctx, m, args[0], *bearer, *newURL)
+		case "test":
+			return c.testPing(ctx, m, args[0])
+		case "off":
+			return c.dropPing(ctx, m, args[0])
+		case "propose":
+			return c.proposePing(ctx, m)
+		}
+		return c.showPings(ctx, m)
+	}
+}
+
+// lines returns the lines of standard input that are not empty.
+func (c *call) lines() []string {
+	raw, _ := io.ReadAll(io.LimitReader(c.Stdin, 1<<16))
+	return strings.Fields(string(raw))
+}
+
+func (c *call) proposePing(ctx context.Context, m store.Member) error {
+	var address string
+	var err error
+	if term.IsTerminal(c.Stdin.Fd()) {
+		if address, err = c.hidden("Wake URL (not shown): "); err != nil {
+			return err
+		}
+	} else if in := c.lines(); len(in) == 1 {
+		address = in[0]
+	} else {
+		return usagef("standard input has to be the wake URL and nothing else, never the secret, such as: echo URL | %s wake propose --as NAME", app.Name)
+	}
+	stored, status, err := c.store.ProposePing(ctx, m, address)
+	if err != nil {
+		return err
+	}
+	target := wake.Method{Type: wake.Webhook, URL: address}.Target()
+	if c.json {
+		return writeJSON(c.Stdout, map[string]any{"member": m.Name, "proposed": stored, "ping": status, "target": target})
+	}
+	if !stored {
+		fmt.Fprintf(c.Stdout, "%s is pinged at this URL already.\n", m.Name)
+		return nil
+	}
+	fmt.Fprintf(c.Stdout, "The wake URL of %s at %s waits for the owner. Nothing is sent to it before the owner confirms it with the secret.\n", m.Name, target)
+	if status == store.PingActive {
+		fmt.Fprintln(c.Stdout, "The ping that is set now keeps working until then.")
+	}
+	return nil
+}
+
+func (c *call) setPing(ctx context.Context, owner store.Member, name string, bearer, newURL bool) error {
+	proposed, err := c.store.ProposedPing(ctx, owner, name)
+	if err != nil {
+		return err
+	}
+	method := wake.Method{Type: wake.Webhook, Bearer: bearer, URL: proposed}
+	if term.IsTerminal(c.Stdin.Fd()) {
+		if proposed == "" || newURL {
+			if method.URL, err = c.hidden("Wake URL of " + name + " (not shown): "); err != nil {
+				return err
+			}
+			if err := wake.CheckURL(method.URL); err != nil {
+				return usagef("%v", err)
+			}
+			fmt.Fprintf(c.Stderr, "The host is %s\n", method.Target())
+		} else {
+			fmt.Fprintf(c.Stderr, "%s proposed a wake URL at %s\n", name, method.Target())
+		}
+		if method.Secret, err = c.hidden("Secret for " + name + " (not shown): "); err != nil {
+			return err
+		}
+	} else {
+		switch in := c.lines(); {
+		case len(in) == 2:
+			method.URL, method.Secret = in[0], in[1]
+		case len(in) == 1 && proposed != "" && !newURL:
+			method.Secret = in[0]
+		case proposed != "":
+			return usagef("standard input needs the secret for the URL that %s proposed, or two lines, first another URL and then its secret", name)
+		default:
+			return usagef("standard input needs two lines, first the URL and then the secret. In a terminal the command asks for them")
+		}
+	}
+	if wake.CheckURL(method.Secret) == nil {
+		return usagef("the secret is a web address, so it is probably the URL. Nothing was changed")
+	}
+	if err := c.store.SetPing(ctx, owner, name, method, proposed); err != nil {
+		return err
+	}
+	if c.json {
+		return writeJSON(c.Stdout, map[string]any{"member": name, "type": method.Type, "target": method.Target(), "auth": auth(bearer)})
+	}
+	how := "It is signed with the secret."
+	if bearer {
+		how = "It carries the secret itself."
+	}
+	fmt.Fprintf(c.Stdout, `%s is pinged at %s when mail waits for it and it has no watcher.
+The request contains no text, title, name or number. %s
+Every ping can count towards your usage of that service. This sends a real one now:
+  %s
+`, name, method.Target(), how, c.wakeCommand("test", name))
+	return nil
+}
+
+// wakeCommand is what the owner runs for the ping of a member, from any shell.
+func (c *call) wakeCommand(action, name string) string {
+	return fmt.Sprintf("%s wake %s %s --as %s", app.Name, action, name, quote(c.config.Owner))
+}
+
+func auth(bearer bool) string {
+	if bearer {
+		return "bearer"
+	}
+	return "hmac"
+}
+
+// hidden asks a question in the terminal and does not show the answer.
+func (c *call) hidden(prompt string) (string, error) {
+	fd := c.Stdin.Fd()
+	before, err := term.GetState(fd)
+	if err != nil {
+		return "", err
+	}
+	// Ctrl+C would leave a terminal behind that shows nothing.
+	stop, done := make(chan os.Signal, 1), make(chan struct{})
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(stop)
+	defer close(done)
+	go func() {
+		select {
+		case <-stop:
+			term.Restore(fd, before)
+			fmt.Fprintln(c.Stderr, "\nNothing was changed.")
+			os.Exit(exitError)
+		case <-done:
+		}
+	}()
+	fmt.Fprint(c.Stderr, prompt)
+	raw, err := term.ReadPassword(fd)
+	fmt.Fprintln(c.Stderr)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	answer := strings.TrimSpace(string(raw))
+	if answer == "" {
+		return "", usagef("nothing was entered and nothing was changed")
+	}
+	return answer, nil
+}
+
+func (c *call) testPing(ctx context.Context, owner store.Member, name string) error {
+	method, err := c.store.PingMethod(ctx, owner, name)
+	if err != nil {
+		return err
+	}
+	res := method.Do(ctx)
+	if res.Outcome != wake.Accepted {
+		hint := ""
+		if res.Outcome == wake.Refused && !method.Bearer {
+			hint = ". When the service does not accept the signature, set the ping again with --bearer"
+		}
+		return fmt.Errorf("the ping for %s did not work: %s%s", name, res.Detail, hint)
+	}
+	if c.json {
+		return writeJSON(c.Stdout, map[string]any{"member": name, "outcome": res.Outcome, "detail": res.Detail})
+	}
+	fmt.Fprintf(c.Stdout, "%s was pinged and the service answered %s. This was a real wake-up, look there whether it woke up and what it cost.\n", name, res.Detail)
+	return nil
+}
+
+func (c *call) dropPing(ctx context.Context, owner store.Member, name string) error {
+	dropped, err := c.store.DropPing(ctx, owner, name)
+	if err != nil {
+		return err
+	}
+	if c.json {
+		return writeJSON(c.Stdout, map[string]any{"member": name, "removed": dropped})
+	}
+	if dropped {
+		fmt.Fprintf(c.Stdout, "%s is not pinged any more. Its URL, its secret and its proposal are deleted here.\n", name)
+	} else {
+		fmt.Fprintf(c.Stdout, "%s had no ping.\n", name)
+	}
+	return nil
+}
+
+func (c *call) showPings(ctx context.Context, owner store.Member) error {
+	list, err := c.store.PingInfos(ctx, owner)
+	if err != nil {
+		return err
+	}
+	if c.json {
+		return writeJSON(c.Stdout, map[string]any{"pings": list})
+	}
+	printPings(c.Stdout, list)
+	for _, p := range list {
+		if p.Proposed != "" || p.Status == store.PingStopped {
+			fmt.Fprintf(c.Stdout, "Set it with: %s\n", c.wakeCommand("set", p.Member))
+		}
+	}
+	return nil
+}
+
+// runPings sends the pings that are due, all at once, so that a slow one does not hold up the others.
+// For one that is due soon it waits, at most as long as two pings have to be apart. It fails when one
+// could not be sent, so that whoever started it can wait longer before the next try.
+func (c *call) runPings(ctx context.Context) error {
+	type result struct {
+		member string
+		wake.Result
+	}
+	// Whoever was pinged here or was out of reach is passed over by this process from then on. Every ping
+	// can cost money, so a mistake in the rules must not become an endless loop.
+	var handled []string
+	var failed error
+	by, running, results := rand.Text(), 0, make(chan result)
+	finish := func(r result) error {
+		running--
+		if r.Outcome == wake.Refused {
+			handled = slices.DeleteFunc(handled, func(name string) bool { return name == r.member })
+		}
+		if r.Outcome == wake.Unreachable {
+			failed = errors.Join(failed, fmt.Errorf("the ping for %s was not sent: %s", r.member, r.Detail))
+		}
+		return c.store.FinishPing(ctx, by, r.member, r.Result)
+	}
+	for {
+		job, err := c.store.ClaimPing(ctx, by, handled...)
+		switch {
+		case err != nil:
+			// The results of the others are still recorded, otherwise they would be sent again.
+			for running > 0 {
+				err = errors.Join(err, finish(<-results))
+			}
+			return err
+		case job == nil && running == 0:
+			return failed
+		case job == nil:
+			if err := finish(<-results); err != nil {
+				return err
+			}
+		case job.Wait > 0:
+			select {
+			case r := <-results:
+				if err := finish(r); err != nil {
+					return err
+				}
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(job.Wait):
+			}
+		default:
+			handled = append(handled, job.Member)
+			running++
+			go func() { results <- result{job.Member, job.Method.Do(ctx)} }()
+		}
+	}
+}
+
+// startAgain runs this program as a process of its own. It has its own session and no terminal, so it
+// goes on when the caller ends and nobody waits for its output. The channel gets its result.
+func startAgain(home string, args ...string) (<-chan error, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(self, args...)
+	cmd.Env = append(os.Environ(), app.Env("HOME")+"="+home)
+	cmd.Dir = home
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	return done, nil
+}
+
+// ping starts the pings that are due and says what became of those for the members. It waits only
+// when one of them is on its way and never longer than pingWait.
+func (c *call) ping(ctx context.Context, members []string, since time.Time) []store.Ping {
+	// The message is stored. A failure here must not look like a failure to send.
+	due, err := c.store.PingsDue(ctx)
+	var broken error
+	if err == nil && len(due) > 0 {
+		_, broken = c.Start(c.home, "wake", "run")
+	}
+	for deadline := time.Now().Add(pingWait); ; time.Sleep(40 * time.Millisecond) {
+		list, err := c.store.Pings(ctx, members, since)
+		if err != nil {
+			return nil
+		}
+		started := func(p store.Ping) bool { return p.State == store.PingStarted }
+		if broken != nil {
+			for i, p := range list {
+				if started(p) {
+					list[i] = store.Ping{Member: p.Member, State: store.PingFailed, Detail: "no process could be started for it: " + broken.Error()}
+				}
+			}
+			return list
+		}
+		if !slices.ContainsFunc(list, started) || time.Now().After(deadline) {
+			return list
+		}
+	}
+}
+
+// catchUp sends pings that others missed. A watcher and the terminal app call it now and then.
+type catchUp struct {
+	running <-chan error
+	tried   []string
+	// waits holds the members that could not be reached from here, so that one of them does not hold up
+	// the others.
+	waits map[string]pause
+}
+
+type pause struct {
+	misses int
+	until  time.Time
+}
+
+func (u *catchUp) run(ctx context.Context, c *call) {
+	if u.waits == nil {
+		u.waits = map[string]pause{}
+	}
+	if u.running != nil {
+		select {
+		case err := <-u.running:
+			u.running = nil
+			for _, name := range u.tried {
+				w := u.waits[name]
+				delete(u.waits, name)
+				if err != nil {
+					if time.Since(w.until) > missLongest {
+						w.misses = 0 // a trouble of long ago
+					}
+					u.waits[name] = pause{w.misses + 1, time.Now().Add(min(missLongest, missFirst<<min(w.misses, 10)))}
+				}
+			}
+		default:
+			return
+		}
+	}
+	due, err := c.store.PingsDue(ctx)
+	if err != nil {
+		return
+	}
+	due = slices.DeleteFunc(due, func(name string) bool { return time.Now().Before(u.waits[name].until) })
+	if len(due) == 0 {
+		return
+	}
+	// Without a new process there is nothing to do but to try again later.
+	u.running, _ = c.Start(c.home, "wake", "run")
+	u.tried = due
+}
+
+func printNotes(w io.Writer, pings []store.Ping) {
+	for _, p := range pings {
+		fmt.Fprintln(w, text.Ping(p))
+	}
+}

@@ -23,7 +23,7 @@ import (
 
 // The programs under test. claude is installed the way the real one is: a link to a file that is
 // named only by its version.
-var bridge, claude, grok, codex string
+var bridge, claude, grok, codex, grokBot string
 
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 
 		bridge = filepath.Join(dir, "agent-bridge")
 		versions := filepath.Join(dir, "share", "claude", "versions")
-		claude, grok, codex = filepath.Join(dir, "claude"), filepath.Join(dir, "grok"), filepath.Join(dir, "codex")
+		claude, grok, codex, grokBot = filepath.Join(dir, "claude"), filepath.Join(dir, "grok"), filepath.Join(dir, "codex"), filepath.Join(dir, "grok-bot")
 		must(os.MkdirAll(versions, 0o755))
 		build(bridge, "..")
 		build(filepath.Join(versions, "2.1.358"), "./testdata/fakeclient")
@@ -43,6 +43,7 @@ func TestMain(m *testing.M) {
 		must(os.Symlink(filepath.Join(versions, "2.1.358"), claude))
 		must(os.Symlink("grok-1.0.9", grok))
 		must(os.Link(filepath.Join(dir, "grok-1.0.9"), codex))
+		must(os.Link(filepath.Join(dir, "grok-1.0.9"), grokBot))
 		return m.Run()
 	}())
 }
@@ -67,6 +68,8 @@ func build(out, pkg string) {
 type box struct {
 	t    *testing.T
 	home string
+	// env is added to the environment of every process.
+	env []string
 }
 
 func newBox(t *testing.T) box {
@@ -89,6 +92,7 @@ func (b box) configure(json string) {
 func (b box) command(name string, args ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
 	cmd.Env = []string{"AGENT_BRIDGE_HOME=" + b.home, "HOME=" + filepath.Dir(b.home), "PATH=" + filepath.Dir(bridge) + ":" + os.Getenv("PATH")}
+	cmd.Env = append(cmd.Env, b.env...)
 	return cmd
 }
 

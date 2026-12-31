@@ -26,6 +26,11 @@ type Options struct {
 	// MembersEvery is how often the app checks which sessions are live. A check starts a program on
 	// macOS.
 	MembersEvery time.Duration
+	// Ping wakes members without a watcher after a message and says what became of it.
+	Ping func(ctx context.Context, members []string, since time.Time) []store.Ping
+	// CatchUp sends pings that others missed. It is called as often as the sessions are checked and
+	// never twice at the same time.
+	CatchUp func(context.Context)
 }
 
 // Run shows the app until the owner quits, the terminal closes or ctx ends.

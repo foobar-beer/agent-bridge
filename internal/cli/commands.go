@@ -100,6 +100,32 @@ nothing until the session joins. A newer watcher of the same session replaces an
 owner's watcher also prints a line when a thread is paused.`,
 			caller: true, setup: watch,
 		},
+		{
+			name:    "wake",
+			usage:   "wake [show] | wake set NAME [--new-url] [--bearer] | wake test NAME | wake off NAME | wake propose | wake run",
+			summary: "Ping a member without a watcher through a webhook",
+			details: `
+Only the owner can set, test, show and switch off a ping. It is off until then. A member can propose
+its own wake URL with propose, which reads it from standard input. Nothing is sent to it before the
+owner confirms it with set.
+
+set asks for the URL and the secret without showing them. It takes the URL that the member proposed,
+unless --new-url is given. Outside of a terminal it reads two lines from standard input, the URL and
+the secret, or only the secret for a proposed URL. Both are stored in a file that only you can read.
+off also declines a proposal. When another session takes the name, its ping stops until you set it
+again.
+
+The request goes to the URL over https when mail waits for a member that has no watcher. It contains
+no text, title, name or number. It is signed with the secret (X-Hub-Signature-256). --bearer sends
+the secret itself instead.
+
+Every ping can count towards your usage of the service, also the one of wake test. So a member gets
+one ping until it looks at its inbox again. When it does not look, the ping is repeated after 1
+hour, then after 2, 4 and so on up to 24 hours. Two pings are at least 2 minutes apart.
+
+run sends the pings that are due and needs no name. The program starts it by itself after a message.`,
+			caller: true, setup: wakeUp,
+		},
 		{name: "ui", usage: "ui", summary: "Open the terminal app of the owner", setup: ui,
 			details: `
 The app shows every thread live. The owner reads and answers there, starts threads, joins them,
@@ -171,6 +197,12 @@ func join(fs *flag.FlagSet) runner {
 		}
 		if res.Replaced != "" {
 			fmt.Fprintf(c.Stdout, "The session that had the name lost it (it was %s).\n", text.Presence(res.Replaced))
+		}
+		switch {
+		case res.Ping == store.PingStopped:
+			fmt.Fprintf(c.Stdout, "The ping of %s is stopped, because it wakes the session that had the name before. For a ping of your own, propose your wake URL: echo URL | %s wake propose --as %[1]s\n", res.Name, app.Name)
+		case res.Ping == store.PingActive && !*takeOver && !identity.PublishesID(s.Client):
+			fmt.Fprintf(c.Stdout, "%s has a ping. It wakes the %s session that proposed it. If that was not you, repeat the join with --take-over, then the ping stops.\n", res.Name, s.Client)
 		}
 		if env := c.Getenv(app.Env("AS")); env != "" && env != res.Name && env != c.config.Owner {
 			fmt.Fprintf(c.Stdout, "Note: %s is set to %s and goes before the session.\n", app.Env("AS"), text.Clean(env))
@@ -307,6 +339,15 @@ func who(*flag.FlagSet) runner {
 			fmt.Fprintf(c.Stderr, "Nobody in this list is marked as you: %s\n", text.Clean(c.explain(unknown)))
 		}
 		printMembers(c.Stdout, members, me.Name)
+		for _, m := range members {
+			if notice := text.PingNotice(m); notice != "" {
+				fmt.Fprintln(c.Stdout, notice)
+				// An agent must not get the owner's command served, it could just run it.
+				if c.resolver().PlainTerminal() {
+					fmt.Fprintf(c.Stdout, "  %s\n", c.wakeCommand("set", m.Name))
+				}
+			}
+		}
 		return nil
 	}
 }
@@ -400,18 +441,24 @@ func (c *call) write(ctx context.Context, req store.SendRequest, w writeFlags, a
 	if req.From, err = c.member(ctx); err != nil {
 		return err
 	}
+	since := c.Now()
 	res, err := c.store.Send(ctx, req)
 	if err != nil {
 		return err
 	}
 	if c.json {
-		return writeJSON(c.Stdout, res)
+		return writeJSON(c.Stdout, struct {
+			store.SendResult
+			Pings []store.Ping `json:"pings,omitempty"`
+		}{res, c.ping(ctx, res.To, since)})
 	}
 	fmt.Fprintf(c.Stdout, "Sent m%d to %s in t%d %q.\n", res.ID, strings.Join(res.To, ", "), res.ThreadID, res.ThreadTitle)
 	if res.ThreadState == store.ThreadPaused {
 		fmt.Fprintf(c.Stdout, "Thread t%d is paused, because it got too many messages without the owner. The message is stored, but it wakes no agent until the owner continues the thread or writes in it.\n", res.ThreadID)
 	}
 
+	pings := c.ping(ctx, res.To, since)
+	printNotes(c.Stdout, pings)
 	// The message is stored. A failure here must not look like a failure to send.
 	members, err := c.store.Members(ctx)
 	if err != nil {
@@ -423,6 +470,11 @@ func (c *call) write(ctx context.Context, req store.SendRequest, w writeFlags, a
 		}
 		switch m.Watcher {
 		case store.NoSession:
+			// Without a note about its ping it needs none, for example because it looked meanwhile. Only
+			// a pause stops the ping.
+			if m.Ping == store.PingActive && res.ThreadState != store.ThreadPaused || slices.ContainsFunc(pings, func(p store.Ping) bool { return p.Member == m.Name }) {
+				continue
+			}
 			fmt.Fprintf(c.Stdout, "Note: %s has no watcher now and sees the message at its next inbox check.\n", m.Name)
 		case store.Unknown:
 			fmt.Fprintf(c.Stdout, "Note: %s may have no watcher now, its process is not visible from here.\n", m.Name)
@@ -572,7 +624,7 @@ func thread(fs *flag.FlagSet) runner {
 		if action == "delete" {
 			return c.deleteThread(ctx, m, id, *yes)
 		}
-		state := store.ThreadOpen
+		state, since := store.ThreadOpen, c.Now()
 		if action == "done" {
 			state, err = store.ThreadDone, c.store.Finish(ctx, m, id)
 		} else {
@@ -581,10 +633,22 @@ func thread(fs *flag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
+		var pings []store.Ping
+		if state == store.ThreadOpen {
+			// The messages that the pause held back wake their recipients now.
+			if d, err := c.store.Thread(ctx, id); err == nil {
+				pings = c.ping(ctx, d.Participants, since)
+			}
+		}
 		if c.json {
-			return writeJSON(c.Stdout, map[string]any{"id": id, "state": state})
+			out := map[string]any{"id": id, "state": state}
+			if len(pings) > 0 {
+				out["pings"] = pings
+			}
+			return writeJSON(c.Stdout, out)
 		}
 		fmt.Fprintf(c.Stdout, "Thread t%d is %s.\n", id, state)
+		printNotes(c.Stdout, pings)
 		return nil
 	}
 }

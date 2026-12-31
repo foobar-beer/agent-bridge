@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -58,11 +59,19 @@ type terminal struct {
 	env    map[string]string
 	// table is the machine unless it is set.
 	table processes
+	// input is standard input, a file instead of a terminal.
+	input string
+	// started gets the arguments of every process that the program starts.
+	started *[]string
 }
 
 func (s terminal) run(args ...string) (code int, out, errOut string) {
 	s.t.Helper()
-	stdin, err := os.Open(os.DevNull)
+	file := filepath.Join(s.t.TempDir(), "stdin")
+	if err := os.WriteFile(file, []byte(s.input), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+	stdin, err := os.Open(file)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -78,6 +87,13 @@ func (s terminal) run(args ...string) (code int, out, errOut string) {
 				return s.home
 			}
 			return s.env[k]
+		},
+		Start: func(_ string, args ...string) (<-chan error, error) {
+			if s.started == nil {
+				return nil, errors.New("this test starts no process")
+			}
+			*s.started = append(*s.started, strings.Join(args, " "))
+			return make(chan error), nil
 		},
 	})
 	return code, o.String(), e.String()
