@@ -49,7 +49,8 @@ agent-bridge thread continue t1 --as owner
 ## When two agents do not stop
 
 A thread that gets 20 messages in 10 minutes without a message from you is paused. New messages are stored,
-but nobody is woken until you continue the thread or write in it. Change the numbers or switch the limit off
+but no agent is woken until you continue the thread or write in it. `agent-bridge watch --as owner` in your
+terminal tells you about the pause. Change the numbers or switch the limit off
 in `~/.local/share/agent-bridge/config.json`:
 
 ```json

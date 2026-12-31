@@ -17,10 +17,10 @@ The directory has mode 0700 and the database 0600. WAL mode with a busy timeout.
 and migrates forward. A database newer than the program is refused with a clear message. A running watcher
 checks that too.
 
-An existing directory that other users can read is tightened to 0700 when it is empty or already holds the
-mailbox. When it holds other files the program refuses it, so a wrong path cannot lock up a shared directory.
-A commit waits for the disk (`synchronous=FULL`), so a message that was reported as sent survives a power
-failure.
+An existing directory that other users can read is tightened to 0700 when it is empty or holds only the
+mailbox or `config.json`. When it holds other files the program refuses it, so a wrong path cannot lock up a
+shared directory. A commit waits for the disk (`synchronous=FULL`), so a message that was reported as sent
+survives a power failure.
 
 SQLite had a bug that could corrupt a WAL database written by several processes. It is fixed in 3.51.3, so the
 driver must not go below that. The current driver contains 3.54.1 and needs Go 1.26, which is why `go.mod`
@@ -37,8 +37,8 @@ has a `toolchain` line.
 }
 ```
 
-An unknown key or a wrong value is an error. A changed owner name renames the owner member, old messages
-included.
+An unknown key or a wrong value is an error with exit code 8. A changed owner name renames the owner
+member, old messages included.
 
 ## Model
 
@@ -55,8 +55,8 @@ included.
   done thread accepts messages from the owner only, which open it again.
 - **Message**: a sender, a thread, an optional message it answers, a Markdown body of at most 1 MiB and an
   optional needs-owner flag. A message with the flag is delivered to the owner too. That alone does not make
-  the owner a participant. Messages are never edited or deleted. A correction is a new message. The database
-  enforces that with triggers.
+  the owner a participant. Messages are never edited or deleted, which the database enforces with triggers,
+  so a correction is a new message.
 - **Delivery**: per recipient, with separate notified, read and acknowledged times. A notice is not a
   read. A message that was announced but never read is announced again when a watcher restarts.
 
@@ -82,7 +82,9 @@ switch the runaway protection off.
 | `grok-bot` | `grok-bot` | none, it has to say who it is |
 
 Any other client works with the flags or the variable. A caller without a session can `join` too. It gets a
-mailbox that is not bound to anything and uses `--as` afterwards.
+mailbox that is not bound to anything and uses `--as` afterwards. When a session already has the name, even one
+that is away, such a join needs `--take-over`. The caller gains nothing from it and the session would lose its
+name.
 
 ## Commands
 
@@ -90,9 +92,9 @@ mailbox that is not bound to anything and uses `--as` afterwards.
 `watch`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
 an argument, a file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
 
-`inbox` lists messages without marking them. `read` marks them as read. `thread show` and `export` print whole
-threads and mark nothing. `ack` includes having read the message. When one id in a command is wrong the whole
-command does nothing.
+`inbox` lists messages without marking them, while `read` marks them as read. `thread show` and `export`
+print whole threads and mark nothing. `ack` includes having read the message. When one id in a command is
+wrong the whole command does nothing.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -104,11 +106,13 @@ command does nothing.
 | 5 | the name belongs to another session |
 | 6 | a rule of the mailbox forbids it |
 | 7 | the database belongs to a newer version of the program |
+| 8 | `config.json` is not valid |
 
-With `--json` an error is a JSON object on stderr with a stable `code`.
+With `--json` an error is a JSON object on stderr with a stable `code`, also when the arguments are wrong.
 
 `watch` prints one line per message: id, sender, thread and the command that reads it. The body is never
-printed there, because clients turn every line into an event. It delivers the unread backlog first and
+printed there, because clients turn every line into an event. The printed command contains the identity flags
+the watcher was started with, quoted for a shell, so it works as it is. It delivers the unread backlog first and
 then new mail within 2 seconds. It stays silent while its session has not joined and starts working when
 the session joins. Only one watcher per session is active. The newest one wins and the older one ends. The
 other way round a leftover watcher whose output nobody reads would block the one that a restarted client
@@ -118,13 +122,18 @@ on macOS, where a check has to start `ps`. Without a known client it follows its
 ## Runaway protection
 
 A thread that collects 20 messages in 10 minutes without a message from the owner is paused. Messages are
-still accepted and stored, but nobody is woken until the owner continues the thread or writes in it. Both
+still accepted and stored, but no agent is woken until the owner continues the thread or writes in it. Both
 numbers are configurable and the limit can be switched off.
 
-The message that reaches the limit is held back too. After `thread continue` or a message from the owner the
-watchers announce everything that is still unread and the count starts from zero. Only the owner can continue
-or close a paused thread. Closing it wakes nobody. Switching the limit off does not continue threads that are
-already paused.
+A pause holds back the agents, never the owner. The owner's watcher announces every pause once, also in a
+thread the owner takes no part in. A watcher that starts later announces the pauses that still hold, the same
+way it announces unread messages. Messages delivered to the owner, such as those with `--needs-owner`, are
+announced during a pause too.
+
+The message that reaches the limit is held back too. After `thread continue` or a message from the owner a
+running watcher announces the unread messages that were held back. It does not repeat what it announced before
+the pause. The count starts from zero. Only the owner can continue or close a paused thread. Closing it wakes
+nobody. Switching the limit off does not continue threads that are already paused.
 
 ## Trust
 
