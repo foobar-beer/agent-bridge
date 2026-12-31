@@ -81,8 +81,11 @@ process is reading at that moment. Then it still holds the text until it is reus
 
 ## Removing a member
 
-`leave` only takes the session from a name. `remove` is for the owner and takes the member out of the mailbox. It
-is in no list any more, a message to everybody leaves it out and writing to the name fails as for an unknown one.
+`leave` only takes the session from a name. The mailbox stays and `--as` still works with it, so a watcher that was
+started with `--as NAME` goes on. The agent has to stop it.
+
+`remove` is for the owner and takes the member out of the mailbox. It is in no list any more, a message to
+everybody leaves it out and writing to the name fails as for an unknown one.
 A session that still runs under the name is told that it has not joined. The owner cannot be removed.
 
 The conversations stay readable and show the name as `beta (removed)`. That is also how the member is stored. No
@@ -182,7 +185,7 @@ marked as you. With `--json` the reason is in `caller_error`, with the same `cod
 ## Commands
 
 `join`, `leave`, `remove`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue, delete),
-`watch`, `ui`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
+`watch`, `ui`, `guide`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
 an argument, a file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
 
 `inbox` lists messages without marking them, while `read` marks them as read. `thread show` and `export`
@@ -263,6 +266,15 @@ app is stopped or its window is closed. It is removed after the message is store
 because a new schema version would end the running watchers of an older program. When a thread was deleted
 elsewhere, the unsent answer to it moves into the draft of a new thread. Who deletes a thread in the app deletes
 the unsent answer with it.
+
+The help opens with `?` and while writing with `F1`. Its pages are the Markdown files in `internal/guide/pages`,
+which `guide` prints too. The rules for them are at the top of `internal/guide/guide.go`. A test runs every
+command in them against the real program. It leaves out the commands of other programs, such as the installer.
+
+The app copies a text by asking the terminal with OSC 52. That starts no other program and works over SSH. tmux
+ignores such a request by default, so inside of tmux the app gives the text to `tmux load-buffer -w`. On a Mac it
+also uses `pbcopy`, because Terminal does not know OSC 52. No terminal says whether it took the text. That is why
+the app also shows the command that prints it.
 
 The app uses only the 16 colours of the terminal and no background, so it follows dark and light themes.
 

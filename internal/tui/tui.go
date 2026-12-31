@@ -26,6 +26,8 @@ type Options struct {
 	// MembersEvery is how often the app checks which sessions are live. A check starts a program on
 	// macOS.
 	MembersEvery time.Duration
+	// Copy puts a text into the clipboard where the terminal itself does not. It can be nil.
+	Copy func(ctx context.Context, text string) error
 }
 
 // Run shows the app until the owner quits, the terminal closes or ctx ends.
