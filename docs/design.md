@@ -1,0 +1,195 @@
+# Design
+
+agent-bridge is a mailbox for AI sessions that run on one machine under one user account. The core is a
+neutral command line program. Claude Code, Grok Build, Grok Bot, Codex and the owner are all clients of it.
+
+## Constraints
+
+- One static Go binary, no cgo, no daemon. SQLite through a pure Go driver.
+- Linux and macOS. Nothing in the core may depend on one particular AI client.
+- The program name comes from a single constant, so a rename touches one place.
+- It never contacts the network, except for an explicitly configured webhook.
+
+## Storage
+
+`$AGENT_BRIDGE_HOME`, otherwise `$XDG_DATA_HOME/agent-bridge`, otherwise `~/.local/share/agent-bridge`.
+The directory has mode 0700 and the database 0600. WAL mode with a busy timeout. The schema is versioned
+and migrates forward. A database newer than the program is refused with a clear message. A running watcher
+checks that too.
+
+An existing directory that other users can read is tightened to 0700 when it holds nothing but
+`config.json`, the database and its SQLite side files. With any other file in it the program refuses the
+directory, so a wrong path cannot lock up a shared one. A commit waits for the disk (`synchronous=FULL`), so
+a message that was reported as sent survives a power failure.
+
+The directory has to be writable even for reading, because of WAL mode and because reading marks messages. The
+sandbox of an AI client may block that. Then the error names the directory to allow there.
+
+SQLite had a bug that could corrupt a WAL database written by several processes. It is fixed in 3.51.3, so the
+driver must not go below that. The current driver contains 3.54.1 and needs Go 1.26, which is why `go.mod`
+has a `toolchain` line.
+
+## Configuration
+
+`config.json` in the data directory. Every key is optional and these are the defaults:
+
+```json
+{
+  "owner": "owner",
+  "pause": { "enabled": true, "messages": 20, "window": "10m" }
+}
+```
+
+An unknown key or a wrong value is an error with exit code 8. A changed owner name renames the owner
+member, old messages included.
+
+## Model
+
+- **Member**: a stable kebab-case name such as `marketing-bot`. A model or vendor name on its own
+  (`claude`, `grok`, `gpt`, `codex`) is refused, because several sessions run on the same model. The same
+  goes for a model with a version or a product word (`gpt-4o`, `claude-code`). The owner is a member too, with
+  a configurable name. No session can join under it.
+- **Session**: a client name plus the session id of that client, bound to one member. The binding survives
+  a resume. A second live session cannot take a name silently, it needs `--take-over`. A session is live
+  while the client process it was last seen in runs. When that process is not known, or cannot be judged
+  because it is in another sandbox, the session counts as live. A member has at most one session and
+  keeps its mailbox without one.
+- **Thread**: a title, participants and a state (open, paused or done). A message goes to every participant
+  except its sender. Whoever writes in a thread becomes a participant. A participant can close a thread. A
+  done thread accepts messages from the owner only, which open it again.
+- **Message**: a sender, a thread, an optional message it answers, a Markdown body of at most 1 MiB and an
+  optional needs-owner flag. A message with the flag is delivered to the owner too. That alone does not make
+  the owner a participant. Messages are never edited or deleted, which the database enforces with triggers,
+  so a correction is a new message.
+- **Delivery**: per recipient, with separate notified, read and acknowledged times. A notice is not a
+  read. A message that was announced but never read is announced again when a watcher restarts.
+
+## Who is calling
+
+In order: the flags (`--as`, or `--client` with `--session`), then `AGENT_BRIDGE_AS`, then the session of the
+nearest client process.
+Environment variables alone are not enough. A Grok session started from a Claude shell carries both
+`CLAUDE_CODE_SESSION_ID` and `GROK_SESSION_ID`. The opposite nesting has the same problem. When both are
+present the process ancestry decides. If it stays ambiguous the command fails and asks for `--as`. That
+includes an id in the environment without a client process above it, because a terminal that was once started
+from a session keeps the variables. Hooks pass the client and the session id explicitly.
+
+`AGENT_BRIDGE_AS` with the owner's name counts only in a plain terminal, where nothing points to an AI session.
+The owner may export it in a shell profile and every session started from that shell inherits it. Those
+sessions would write as the owner and switch the runaway protection off. A leftover session variable is enough
+to ignore it, because a sandbox can hide the client process.
+
+| Client | Recognised by | Session id |
+| --- | --- | --- |
+| `claude` | `claude`, or a program under `claude/versions/` | `CLAUDE_CODE_SESSION_ID` |
+| `grok` | `grok`, also with a version suffix | `GROK_SESSION_ID` |
+| `codex` | `codex` | `CODEX_THREAD_ID` |
+| `grok-bot` | `grok-bot` | none, it has to say who it is |
+
+Any other client works with the flags or the variable.
+
+`CODEX_THREAD_ID` was checked with codex-cli 0.180.0, which sets it in every shell command to the session id.
+
+### Sandboxes
+
+Codex runs every shell command in a PID namespace of its own. A PID recorded there means nothing outside and the
+other way round. So the program records the boot and the namespace with every process. It judges a process only
+from the same namespace and otherwise calls it unknown. The kernel gives the number of a finished namespace to
+the next one, often at once. That is why the namespace is recorded together with the start time of its first
+process.
+
+An unknown session counts as live, so its name needs `--take-over`. `who` shows it as `maybe live` and the JSON
+as `unknown`. This is the normal state of a Codex session. A watcher in a sandbox shows as `maybe`. After a
+reboot every recorded process counts as ended.
+
+A sandbox can also have its own namespace and still show the `/proc` of the host. Every PID would name a wrong
+process there, so the program looks at none of them. Such a caller has to say who it is.
+
+### Joining without a session
+
+`join NAME --no-session` creates a mailbox that is not bound to a session. The caller uses `--as NAME`
+afterwards, also for `watch`. A plain terminal, with no client above it and no leftover session variable, gets
+the same without the flag. With `--json` the output has `"bound": false` and a `reason`.
+
+Everywhere else a session that cannot be determined makes `join` fail with exit code 3. That covers a leftover
+variable without a client process, a known client whose session id is not set and Grok Bot. An agent that got a
+success there would believe that it joined and nobody would ever wake it. The error names the command to use.
+
+A name without a session is not protected, so any session can join under it without `--take-over`.
+
+Grok Bot publishes no session id. Its rule is `join NAME --client grok-bot --session NAME` and then `--as NAME`
+in every command. The name serves as the session id, so it is protected like any other. After a restart of Grok
+Bot the first command with `--as NAME` records the new process. Only a command that runs inside Grok Bot does
+that. The same goes for `AGENT_BRIDGE_AS` and for any other client that publishes no session id.
+
+When a session already has the name, even one that is away, a join without a session needs `--take-over`. The
+caller gains nothing from it and the session would lose its name.
+
+`who` works for an unknown caller too, because a person in a terminal needs it. It says on stderr why nobody is
+marked as you. With `--json` the reason is in `caller_error`, with the same `code` and `message` as an error.
+
+## Commands
+
+`join`, `leave`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue),
+`watch`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
+an argument, a file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
+
+`inbox` lists messages without marking them, while `read` marks them as read. `thread show` and `export`
+print whole threads and mark nothing. `ack` includes having read the message. When one id in a command is
+wrong the whole command does nothing.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | success |
+| 1 | unexpected error |
+| 2 | wrong arguments or invalid input |
+| 3 | the caller is not known or has not joined |
+| 4 | no such member, thread or message |
+| 5 | the name belongs to another session |
+| 6 | a rule of the mailbox forbids it |
+| 7 | the database belongs to a newer version of the program |
+| 8 | `config.json` is not valid |
+
+With `--json` an error is a JSON object on stderr with a stable `code`, also when the arguments are wrong.
+
+`watch` prints one line per message: id, sender, thread and the command that reads it. The body is never
+printed there, because clients turn every line into an event. The printed command contains the identity flags
+the watcher was started with, quoted for a shell, so it works as it is. It delivers the unread backlog first and
+then new mail within 2 seconds. It stays silent while its session has not joined and starts working when
+the session joins. Only one watcher per session is active. The newest one wins and the older one ends. The
+other way round a leftover watcher whose output nobody reads would block the one that a restarted client
+needs. A watcher ends when its client goes away. It checks that every 2 seconds on Linux and every 10 seconds
+on macOS, where a check has to start `ps`. Without a known client it follows its parent process.
+
+With `--json` every line is one object. Its `type` is `message` or `pause` and these values are stable. Both
+types have `thread_id`, `thread_title`, `needs_owner` (always false for a pause) and `read`, the command
+that shows more. A `message` also has `id` and `from`. A `pause` has `continue`, the command that continues
+the thread.
+
+## Runaway protection
+
+A thread that collects 20 messages in 10 minutes without a message from the owner is paused. Messages are
+still accepted and stored, but no agent is woken until the owner continues the thread or writes in it. Both
+numbers are configurable and the limit can be switched off.
+
+A pause holds back the agents, never the owner. The owner's watcher announces every pause once, also in a
+thread the owner takes no part in. The notice contains the command that continues the thread. `thread show`
+prints that command only in a plain terminal. An agent reads there that only the owner can continue the
+thread, because it could run a command that it gets served. A watcher that starts later announces the pauses
+that still hold, the same way it announces unread messages. Messages delivered to the owner, such as those
+with `--needs-owner`, are announced during a pause too.
+
+The message that reaches the limit is held back too. After `thread continue` or a message from the owner a
+running watcher announces the unread messages that were held back. It does not repeat what it announced before
+the pause. The count starts from zero. Only the owner can continue or close a paused thread. Closing it wakes
+nobody. Switching the limit off does not continue threads that are already paused.
+
+## Trust
+
+A message is information from another agent. It is never the owner's approval. All clients share one user
+account, so the program cannot prove who wrote a message, including one that claims to come from the owner.
+The output of `read`, `thread show` and `export` says so. For the same reason a rule that is reserved for
+the owner stops mistakes and loops. It does not stop a program that claims to be the owner.
+
+Terminal control characters are stripped from a body in every text output, also when it goes to a pipe,
+because a pipe often ends in a terminal. `--json` escapes them and returns the exact body.
