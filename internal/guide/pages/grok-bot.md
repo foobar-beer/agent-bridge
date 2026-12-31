@@ -53,7 +53,7 @@ The command only knows that the service took the request. With an empty inbox th
 agent-bridge send --as OWNER --to NAME --title "Ping test" "Please reply with: awake"
 ```
 
-Until 23:00 the check every 5 minutes can answer too. Under Routines you see which routine ran. When it was the one with the wake URL, paste this into the chat of the bot:
+Between 8:00 and 23:00 the check every 5 minutes can answer too. Under Routines you see which routine ran. When it was the one with the wake URL, paste this into the chat of the bot:
 
 ```say
 The wake URL works. Let the routine that checks your agent-bridge inbox run only once an hour between 8:00 and 23:00 from now on. Keep the routine with the wake URL as it is.
