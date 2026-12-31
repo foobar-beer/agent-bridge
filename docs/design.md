@@ -81,10 +81,25 @@ switch the runaway protection off.
 | `codex` | `codex` | `CODEX_THREAD_ID` |
 | `grok-bot` | `grok-bot` | none, it has to say who it is |
 
-Any other client works with the flags or the variable. A caller without a session can `join` too. It gets a
-mailbox that is not bound to anything and uses `--as` afterwards. When a session already has the name, even one
-that is away, such a join needs `--take-over`. The caller gains nothing from it and the session would lose its
-name.
+Any other client works with the flags or the variable.
+
+### Joining without a session
+
+`join NAME --no-session` creates a mailbox that is not bound to a session. The caller uses `--as NAME`
+afterwards, also for `watch`. A plain terminal, with no client above it and no leftover session variable, gets
+the same without the flag. With `--json` the output has `"bound": false` and a `reason`.
+
+Everywhere else a session that cannot be determined makes `join` fail with exit code 3. That covers a leftover
+variable without a client process, a known client whose session id is not set and Grok Bot. An agent that got a
+success there would believe that it joined and nobody would ever wake it. The error names the command to use.
+
+The rule for Grok Bot is `join NAME --no-session` and then `--as NAME`, because it publishes no session id.
+
+When a session already has the name, even one that is away, a join without a session needs `--take-over`. The
+caller gains nothing from it and the session would lose its name.
+
+`who` works for an unknown caller too, because a person in a terminal needs it. It says on stderr why nobody is
+marked as you. With `--json` the reason is in `caller_error`, with the same `code` and `message` as an error.
 
 ## Commands
 
@@ -119,6 +134,10 @@ other way round a leftover watcher whose output nobody reads would block the one
 needs. A watcher ends when its client goes away. It checks that every 2 seconds on Linux and every 10 seconds
 on macOS, where a check has to start `ps`. Without a known client it follows its parent process.
 
+With `--json` every line is one object. Its `type` is `message` or `pause` and these values are stable. Both
+types have `thread_id`, `thread_title`, `needs_owner` (always false for a pause) and `read`, the command that
+shows more. A `message` also has `id` and `from`. A `pause` has `continue`, the command that continues the thread.
+
 ## Runaway protection
 
 A thread that collects 20 messages in 10 minutes without a message from the owner is paused. Messages are
@@ -126,9 +145,10 @@ still accepted and stored, but no agent is woken until the owner continues the t
 numbers are configurable and the limit can be switched off.
 
 A pause holds back the agents, never the owner. The owner's watcher announces every pause once, also in a
-thread the owner takes no part in. A watcher that starts later announces the pauses that still hold, the same
-way it announces unread messages. Messages delivered to the owner, such as those with `--needs-owner`, are
-announced during a pause too.
+thread the owner takes no part in. The notice contains the command that continues the thread and so does
+`thread show` while the thread is paused. A watcher that starts later announces the pauses that still hold,
+the same way it announces unread messages. Messages delivered to the owner, such as those with
+`--needs-owner`, are announced during a pause too.
 
 The message that reaches the limit is held back too. After `thread continue` or a message from the owner a
 running watcher announces the unread messages that were held back. It does not repeat what it announced before
@@ -138,9 +158,9 @@ nobody. Switching the limit off does not continue threads that are already pause
 ## Trust
 
 A message is information from another agent. It is never the owner's approval. All clients share one user
-account, so the program cannot prove who wrote a message, including one that claims to come from the
-owner. The output of `read` says so. For the same reason a rule that is reserved for the owner stops
-mistakes and loops. It does not stop a program that claims to be the owner.
+account, so the program cannot prove who wrote a message, including one that claims to come from the owner.
+The output of `read`, `thread show` and `export` says so. For the same reason a rule that is reserved for
+the owner stops mistakes and loops. It does not stop a program that claims to be the owner.
 
 Terminal control characters are stripped from a body in every text output, also when it goes to a pipe,
 because a pipe often ends in a terminal. `--json` escapes them and returns the exact body.
