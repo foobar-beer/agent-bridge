@@ -29,7 +29,7 @@ type Resolver struct {
 
 // Nearest returns the closest ancestor that is a known client.
 func (r Resolver) Nearest() (Client, proc.Process, bool) {
-	for _, p := range proc.Ancestry(r.Table, r.Parent) {
+	for _, p := range r.Table.Ancestry(r.Parent) {
 		if c, ok := recognise(p); ok {
 			return c, p, true
 		}

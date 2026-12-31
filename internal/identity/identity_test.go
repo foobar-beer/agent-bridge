@@ -3,6 +3,7 @@ package identity
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/foobar-beer/agent-bridge/internal/proc"
 )
@@ -16,6 +17,10 @@ func (t fakeTable) Lookup(pid int) (proc.Process, error) {
 	}
 	return p, nil
 }
+
+func (t fakeTable) Ancestry(pid int) []proc.Process { return proc.Walk(t.Lookup, pid) }
+
+func (t fakeTable) PollInterval() time.Duration { return time.Second }
 
 func TestRecognise(t *testing.T) {
 	for _, c := range []struct {

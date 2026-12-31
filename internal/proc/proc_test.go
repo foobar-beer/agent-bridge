@@ -43,10 +43,10 @@ func TestLookup(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if p.PID != pid || p.PPID != os.Getpid() || p.Name != "sleep" || p.Start == "" || !slices.Equal(p.Args, []string{"sleep", "60"}) {
+		if p.PID != pid || p.PPID != os.Getpid() || p.Name != "sleep" || p.Start == "" {
 			t.Errorf("%s: %+v", name, p)
 		}
-		if chain := Ancestry(table, pid); len(chain) < 2 || chain[1].PID != os.Getpid() {
+		if chain := table.Ancestry(pid); len(chain) < 2 || chain[1].PID != os.Getpid() || !slices.Equal(chain[0].Args, []string{"sleep", "60"}) {
 			t.Errorf("%s: the ancestry is %+v", name, chain)
 		}
 		if !Alive(table, pid, p.Start) {
@@ -89,7 +89,7 @@ func TestParsePS(t *testing.T) {
 	}
 }
 
-type broken struct{}
+type broken struct{ Table }
 
 func (broken) Lookup(int) (Process, error) { return Process{}, errors.New("no permission") }
 

@@ -9,10 +9,27 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // procfs reads the Linux /proc file system.
 type procfs struct{ root string }
+
+func (t procfs) PollInterval() time.Duration { return 2 * time.Second }
+
+func (t procfs) Ancestry(pid int) []Process { return Walk(t.lookupWithArgs, pid) }
+
+func (t procfs) lookupWithArgs(pid int) (Process, error) {
+	p, err := t.Lookup(pid)
+	if err != nil {
+		return p, err
+	}
+	// It can be unreadable for a process of another user. The name is enough then.
+	if cmd, err := os.ReadFile(filepath.Join(t.root, strconv.Itoa(pid), "cmdline")); err == nil && len(cmd) > 0 {
+		p.Args = strings.Split(strings.TrimRight(string(cmd), "\x00"), "\x00")
+	}
+	return p, nil
+}
 
 func (t procfs) Lookup(pid int) (Process, error) {
 	dir := filepath.Join(t.root, strconv.Itoa(pid))
@@ -54,12 +71,9 @@ func (t procfs) Lookup(pid int) (Process, error) {
 		Start: strings.TrimSpace(string(boot)) + ":" + fields[19],
 		Name:  stat[open+1 : end],
 	}
-	// Both can be unreadable for a process of another user. The name is enough then.
+	// This can fail for a process of another user too.
 	if exe, err := os.Readlink(filepath.Join(dir, "exe")); err == nil {
 		p.Path = strings.TrimSuffix(exe, " (deleted)")
-	}
-	if cmd, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil && len(cmd) > 0 {
-		p.Args = strings.Split(strings.TrimRight(string(cmd), "\x00"), "\x00")
 	}
 	return p, nil
 }

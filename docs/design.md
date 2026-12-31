@@ -112,7 +112,8 @@ printed there, because clients turn every line into an event. It delivers the un
 then new mail within 2 seconds. It stays silent while its session has not joined and starts working when
 the session joins. Only one watcher per session is active. The newest one wins and the older one ends. The
 other way round a leftover watcher whose output nobody reads would block the one that a restarted client
-needs. A watcher ends when its client goes away. Without a known client it follows its parent process.
+needs. A watcher ends when its client goes away. It checks that every 2 seconds on Linux and every 10 seconds
+on macOS, where a check has to start `ps`. Without a known client it follows its parent process.
 
 ## Runaway protection
 

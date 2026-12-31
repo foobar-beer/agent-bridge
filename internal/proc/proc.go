@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"time"
 )
 
 // ErrGone means that the process does not exist or is a zombie.
@@ -22,7 +23,7 @@ type Process struct {
 	Name string
 	// Path is the resolved executable, if it is known.
 	Path string
-	// Args is the command line, if it is known.
+	// Args is the command line, if it is known. Only Ancestry fills it in.
 	Args []string
 }
 
@@ -30,6 +31,10 @@ type Process struct {
 // that the lookup itself failed and says nothing about the process.
 type Table interface {
 	Lookup(pid int) (Process, error)
+	// Ancestry returns the process pid and its parents, nearest first. It ends where the table does.
+	Ancestry(pid int) []Process
+	// PollInterval is how often a process may be looked up again and again without a noticeable load.
+	PollInterval() time.Duration
 }
 
 // System returns the table for this machine.
@@ -45,11 +50,11 @@ func System() Table {
 // maxDepth guards against a cycle in an inconsistent process table.
 const maxDepth = 128
 
-// Ancestry returns the process pid and its parents, nearest first. It stops where the table does.
-func Ancestry(t Table, pid int) []Process {
+// Walk follows the parents of a process with a lookup function.
+func Walk(lookup func(pid int) (Process, error), pid int) []Process {
 	var chain []Process
 	for i := 0; pid > 0 && i < maxDepth; i++ {
-		p, err := t.Lookup(pid)
+		p, err := lookup(pid)
 		if err != nil {
 			break
 		}

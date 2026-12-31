@@ -16,13 +16,9 @@ import (
 	"github.com/foobar-beer/agent-bridge/internal/store"
 )
 
-const (
-	// pollEvery is how often the watcher asks SQLite whether anything changed. A message has to
-	// arrive within 2 seconds.
-	pollEvery = 500 * time.Millisecond
-	// clientEvery is how often it checks that the client still runs.
-	clientEvery = 2 * time.Second
-)
+// pollEvery is how often the watcher asks SQLite whether anything changed. A message has to arrive
+// within 2 seconds.
+const pollEvery = 500 * time.Millisecond
 
 func watch(*flag.FlagSet) runner {
 	return func(ctx context.Context, c *call, args []string) error {
@@ -103,7 +99,7 @@ func (c *call) follow(ctx context.Context, run *store.Watch, client proc.Process
 			return ctx.Err()
 		case <-poll.C:
 		}
-		if time.Since(checked) >= clientEvery {
+		if time.Since(checked) >= c.Table.PollInterval() {
 			if client.PID != 0 && !proc.Alive(c.Table, client.PID, client.Start) {
 				return nil
 			}
