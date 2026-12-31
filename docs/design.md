@@ -17,10 +17,10 @@ The directory has mode 0700 and the database 0600. WAL mode with a busy timeout.
 and migrates forward. A database newer than the program is refused with a clear message. A running watcher
 checks that too.
 
-An existing directory that other users can read is tightened to 0700 when it is empty or holds only the
-mailbox or `config.json`. When it holds other files the program refuses it, so a wrong path cannot lock up a
-shared directory. A commit waits for the disk (`synchronous=FULL`), so a message that was reported as sent
-survives a power failure.
+An existing directory that other users can read is tightened to 0700 when it holds nothing but
+`config.json`, the database and its SQLite side files. With any other file in it the program refuses the
+directory, so a wrong path cannot lock up a shared one. A commit waits for the disk (`synchronous=FULL`), so
+a message that was reported as sent survives a power failure.
 
 SQLite had a bug that could corrupt a WAL database written by several processes. It is fixed in 3.51.3, so the
 driver must not go below that. The current driver contains 3.54.1 and needs Go 1.26, which is why `go.mod`
@@ -44,12 +44,13 @@ member, old messages included.
 
 - **Member**: a stable kebab-case name such as `marketing-bot`. A model or vendor name on its own
   (`claude`, `grok`, `gpt`, `codex`) is refused, because several sessions run on the same model. The same
-  goes for a model with a version or a product word (`gpt-5`, `claude-code`). The owner is a member too, with
+  goes for a model with a version or a product word (`gpt-4o`, `claude-code`). The owner is a member too, with
   a configurable name. No session can join under it.
 - **Session**: a client name plus the session id of that client, bound to one member. The binding survives
   a resume. A second live session cannot take a name silently, it needs `--take-over`. A session is live
-  while the client process it was last seen in runs. When that process is not known the session counts as
-  live. A member has at most one session and keeps its mailbox without one.
+  while the client process it was last seen in runs. When that process is not known, or cannot be judged
+  because it is in another sandbox, the session counts as live. A member has at most one session and
+  keeps its mailbox without one.
 - **Thread**: a title, participants and a state (open, paused or done). A message goes to every participant
   except its sender. Whoever writes in a thread becomes a participant. A participant can close a thread. A
   done thread accepts messages from the owner only, which open it again.
@@ -70,9 +71,10 @@ present the process ancestry decides. If it stays ambiguous the command fails an
 includes an id in the environment without a client process above it, because a terminal that was once started
 from a session keeps the variables. Hooks pass the client and the session id explicitly.
 
-`AGENT_BRIDGE_AS` with the owner's name is ignored inside an AI client. The owner may export it in a shell
-profile and every session started from that shell inherits it. Those sessions would write as the owner and
-switch the runaway protection off.
+`AGENT_BRIDGE_AS` with the owner's name counts only in a plain terminal, where nothing points to an AI session.
+The owner may export it in a shell profile and every session started from that shell inherits it. Those
+sessions would write as the owner and switch the runaway protection off. A leftover session variable is enough
+to ignore it, because a sandbox can hide the client process.
 
 | Client | Recognised by | Session id |
 | --- | --- | --- |
@@ -82,6 +84,23 @@ switch the runaway protection off.
 | `grok-bot` | `grok-bot` | none, it has to say who it is |
 
 Any other client works with the flags or the variable.
+
+`CODEX_THREAD_ID` was checked with codex-cli 0.180.0, which sets it in every shell command to the session id.
+
+### Sandboxes
+
+Codex runs every shell command in a PID namespace of its own. A PID recorded there means nothing outside and the
+other way round. So the program records the boot and the namespace with every process. It judges a process only
+from the same namespace and otherwise calls it unknown. The kernel gives the number of a finished namespace to
+the next one, often at once. That is why the namespace is recorded together with the start time of its first
+process.
+
+An unknown session counts as live, so its name needs `--take-over`. `who` shows it as `maybe live` and the JSON
+as `unknown`. This is the normal state of a Codex session. A watcher in a sandbox shows as `maybe`. After a
+reboot every recorded process counts as ended.
+
+A sandbox can also have its own namespace and still show the `/proc` of the host. Every PID would name a wrong
+process there, so the program looks at none of them. Such a caller has to say who it is.
 
 ### Joining without a session
 
@@ -93,7 +112,10 @@ Everywhere else a session that cannot be determined makes `join` fail with exit 
 variable without a client process, a known client whose session id is not set and Grok Bot. An agent that got a
 success there would believe that it joined and nobody would ever wake it. The error names the command to use.
 
-The rule for Grok Bot is `join NAME --no-session` and then `--as NAME`, because it publishes no session id.
+A name without a session is not protected, so any session can join under it without `--take-over`.
+
+Grok Bot publishes no session id. Its rule is `join NAME --client grok-bot --session NAME` and then `--as NAME`
+in every command. The name serves as the session id, so it is protected like any other.
 
 When a session already has the name, even one that is away, a join without a session needs `--take-over`. The
 caller gains nothing from it and the session would lose its name.
@@ -135,8 +157,9 @@ needs. A watcher ends when its client goes away. It checks that every 2 seconds 
 on macOS, where a check has to start `ps`. Without a known client it follows its parent process.
 
 With `--json` every line is one object. Its `type` is `message` or `pause` and these values are stable. Both
-types have `thread_id`, `thread_title`, `needs_owner` (always false for a pause) and `read`, the command that
-shows more. A `message` also has `id` and `from`. A `pause` has `continue`, the command that continues the thread.
+types have `thread_id`, `thread_title`, `needs_owner` (always false for a pause) and `read`, the command
+that shows more. A `message` also has `id` and `from`. A `pause` has `continue`, the command that continues
+the thread.
 
 ## Runaway protection
 
@@ -145,10 +168,11 @@ still accepted and stored, but no agent is woken until the owner continues the t
 numbers are configurable and the limit can be switched off.
 
 A pause holds back the agents, never the owner. The owner's watcher announces every pause once, also in a
-thread the owner takes no part in. The notice contains the command that continues the thread and so does
-`thread show` while the thread is paused. A watcher that starts later announces the pauses that still hold,
-the same way it announces unread messages. Messages delivered to the owner, such as those with
-`--needs-owner`, are announced during a pause too.
+thread the owner takes no part in. The notice contains the command that continues the thread. `thread show`
+prints that command only in a plain terminal. An agent reads there that only the owner can continue the
+thread, because it could run a command that it gets served. A watcher that starts later announces the pauses
+that still hold, the same way it announces unread messages. Messages delivered to the owner, such as those
+with `--needs-owner`, are announced during a pause too.
 
 The message that reaches the limit is held back too. After `thread continue` or a message from the owner a
 running watcher announces the unread messages that were held back. It does not repeat what it announced before
