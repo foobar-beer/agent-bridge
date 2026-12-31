@@ -60,7 +60,7 @@ func scanThread(row interface{ Scan(...any) error }) (Thread, error) {
 func threadByID(ctx context.Context, q querier, id int64) (Thread, error) {
 	t, err := scanThread(q.QueryRowContext(ctx, threadColumns+"WHERE t.id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return t, fail(KindNotFound, "there is no thread t%d", id)
+		return t, missing(ctx, q, "threads", id)
 	}
 	if err != nil {
 		return t, err
@@ -94,6 +94,69 @@ func (s *Store) Threads(ctx context.Context, member *Member) ([]Thread, error) {
 	return list, err
 }
 
+// ThreadStatus is a thread as one member sees it.
+type ThreadStatus struct {
+	Thread
+	// Joined says that the member takes part in the thread.
+	Joined bool
+	// Unread counts the messages for the member that it has not read.
+	Unread int
+	// NeedsOwner says that a message for the member waits for the owner. An acknowledgement, a later
+	// message of the member and closing the thread settle it. Reading alone does not.
+	NeedsOwner bool
+}
+
+// Overview lists every thread the way m sees it, the most recent one first.
+func (s *Store) Overview(ctx context.Context, m Member) ([]ThreadStatus, error) {
+	// The program may run for days while a newer one can migrate the database.
+	if _, err := s.version(ctx); err != nil {
+		return nil, err
+	}
+	var list []ThreadStatus
+	err := s.read(ctx, func(tx *sql.Tx) (err error) {
+		list, err = collect(ctx, tx, func(r *sql.Rows) (v ThreadStatus, err error) {
+			v.Thread, err = scanThread(extra{r, []any{&v.Joined, &v.Unread, &v.NeedsOwner}})
+			return v, err
+		}, `SELECT t.id, t.title, t.paused_at, t.done_at, t.created_at, c.messages, c.last,
+				EXISTS (SELECT 1 FROM participants p WHERE p.thread_id = t.id AND p.member_id = ?1),
+				coalesce(d.unread, 0),
+				t.done_at IS NULL AND coalesce(d.needs, 0) > coalesce(c.own, 0)
+			FROM threads t
+			JOIN (SELECT thread_id, count(*) messages, max(created_at) last, max(CASE WHEN sender_id = ?1 THEN id END) own
+				FROM messages GROUP BY thread_id) c ON c.thread_id = t.id
+			LEFT JOIN (SELECT m.thread_id, sum(d.read_at IS NULL) unread, max(CASE WHEN m.needs_owner AND d.acked_at IS NULL THEN m.id END) needs
+				FROM deliveries d JOIN messages m ON m.id = d.message_id
+				WHERE d.member_id = ?1 GROUP BY m.thread_id) d ON d.thread_id = t.id
+			ORDER BY c.last DESC, t.id DESC`, m.ID)
+		if err != nil {
+			return err
+		}
+		type part struct {
+			thread int64
+			name   string
+		}
+		parts, err := collect(ctx, tx, func(r *sql.Rows) (v part, err error) { return v, r.Scan(&v.thread, &v.name) },
+			"SELECT p.thread_id, m.name FROM participants p JOIN members m ON m.id = p.member_id ORDER BY m.name")
+		names := map[int64][]string{}
+		for _, p := range parts {
+			names[p.thread] = append(names[p.thread], p.name)
+		}
+		for i := range list {
+			list[i].Participants = names[list[i].ID]
+		}
+		return err
+	})
+	return list, err
+}
+
+// extra scans the columns after those of a thread.
+type extra struct {
+	row  *sql.Rows
+	more []any
+}
+
+func (e extra) Scan(dest ...any) error { return e.row.Scan(append(dest, e.more...)...) }
+
 // Thread returns one thread with its messages. It marks nothing as read.
 func (s *Store) Thread(ctx context.Context, id int64) (ThreadDetail, error) {
 	var d ThreadDetail
@@ -105,6 +168,21 @@ func (s *Store) Thread(ctx context.Context, id int64) (ThreadDetail, error) {
 		return err
 	})
 	return d, err
+}
+
+// Enter makes the owner a participant without a message. Later messages are delivered to the owner,
+// earlier ones are not. Everybody else becomes a participant by writing or by being addressed.
+func (s *Store) Enter(ctx context.Context, m Member, id int64) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		if _, err := threadByID(ctx, tx, id); err != nil {
+			return err
+		}
+		if !m.Owner {
+			return fail(KindRefused, "only the owner can join thread t%d without writing in it", id)
+		}
+		_, err := tx.ExecContext(ctx, "INSERT INTO participants (thread_id, member_id, joined_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", id, m.ID, s.now())
+		return err
+	})
 }
 
 // Finish marks a thread as done. A participant can do that, but only the owner can close a paused

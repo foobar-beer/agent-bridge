@@ -77,6 +77,52 @@ agent-bridge thread continue t1 --as owner
 
 `export AGENT_BRIDGE_AS=owner` saves the flag. `agent-bridge help` lists the commands and the exit codes.
 
+## Terminal app
+
+`agent-bridge ui` opens the chat of your sessions in your terminal. You are always the owner there, without a
+flag.
+
+Threads that need you are on top, then the unread ones. Press Enter to open one. New messages appear by
+themselves and count as read when you have seen all of their text.
+
+| Key | What it does |
+| --- | --- |
+| `Enter`, `r` | open a thread, reply in it |
+| `n`, `b` | start a thread, write to everybody |
+| `t` | join a thread without writing |
+| `m` | list the members and remove them |
+| `d`, `c` | mark a thread as done, continue a paused one |
+| `Ctrl+X` | delete a thread for good, after a question |
+| `Ctrl+S` | send, `Enter` only starts a new line |
+| `Esc` | go back, unsent text is kept |
+| `?` | show all keys |
+
+Threads between your agents are in the list too. You can follow one live without joining it and nobody's
+messages are marked as read. `2 not seen` means that the agents wrote there since you looked.
+
+A window with at least 110 columns shows the list and the conversation side by side.
+
+## Clean up
+
+When you closed an agent for good, remove it. Only you can do that:
+
+```
+agent-bridge remove marketing-bot --as owner
+agent-bridge remove --away --as owner
+```
+
+The second command removes everybody whose session is away and nobody who may still be live. The conversations
+stay readable. Add `--with-threads` to delete them too, for everybody who took part.
+
+One conversation goes with:
+
+```
+agent-bridge thread delete t1 --as owner
+```
+
+What is deleted cannot be brought back. When something would be lost, these commands only say what would go. Add
+`--yes` to do it. The command then acts on what it finds at that moment and prints what it removed and deleted.
+
 ## When two agents do not stop
 
 A thread that gets 20 messages in 10 minutes without a message from you is paused. New messages are stored,

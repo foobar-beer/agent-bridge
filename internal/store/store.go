@@ -65,10 +65,10 @@ func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
 
 	// immediate: a transaction that writes takes the write lock at its start, so it never has to
 	// restart because another process wrote in the meantime. FULL: a sent message survives a power
-	// failure.
+	// failure. secure_delete: a deleted thread is overwritten, not only forgotten.
 	dsn := url.URL{Scheme: "file", Path: path, RawQuery: url.Values{
 		"_txlock": {"immediate"},
-		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)"},
+		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)", "secure_delete(1)"},
 	}.Encode()}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
@@ -105,7 +105,7 @@ func secure(dir, path string) error {
 		if err != nil {
 			return err
 		}
-		own := []string{config.FileName, FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal"}
+		own := []string{config.FileName, FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal", draftsName, draftsName + ".new"}
 		for _, e := range entries {
 			if !slices.Contains(own, e.Name()) {
 				return fmt.Errorf("%s is open to other users and holds other files, such as %s: choose another directory or run chmod 700 on it", dir, e.Name())
@@ -206,6 +206,14 @@ func (s *Store) version(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("open the database: %w", err)
 	}
 	return v, checkVersion(v)
+}
+
+// Revision returns a number that differs from the last one when another process changed the mailbox
+// in between. Changes made through this Store do not count. It is cheap, so it can be polled.
+func (s *Store) Revision(ctx context.Context) (int64, error) {
+	var v int64
+	err := s.retry(ctx, func() error { return s.db.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v) })
+	return v, err
 }
 
 func checkVersion(v int) error {

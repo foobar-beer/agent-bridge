@@ -8,8 +8,9 @@ import (
 	"slices"
 )
 
-// ErrReplaced ends a watcher after a newer one started for the same session.
-var ErrReplaced = errors.New("a newer watcher took over")
+// ErrReplaced ends a watcher after a newer one started for the same session or after the member that it
+// names was removed.
+var ErrReplaced = errors.New("the watcher is not registered any more")
 
 // WatchTarget is what a watcher follows: a session, whoever it is joined as, or a fixed member.
 type WatchTarget struct {
@@ -96,10 +97,8 @@ func (w *Watch) Close(ctx context.Context) error {
 // nothing changes, so it can be polled.
 func (w *Watch) Next(ctx context.Context) ([]Notice, error) {
 	// The version is read before the messages. A message that arrives in between changes it again.
-	var version int64
-	if err := w.s.retry(ctx, func() error {
-		return w.s.db.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version)
-	}); err != nil {
+	version, err := w.s.Revision(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if w.seen && version == w.version {
@@ -111,7 +110,7 @@ func (w *Watch) Next(ctx context.Context) ([]Notice, error) {
 
 	// Look first and take the write lock only when there is something to announce.
 	var fresh []Notice
-	err := w.s.read(ctx, func(tx *sql.Tx) (err error) {
+	err = w.s.read(ctx, func(tx *sql.Tx) (err error) {
 		fresh, err = w.pending(ctx, tx)
 		return err
 	})

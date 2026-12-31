@@ -189,7 +189,7 @@ func (s *Store) MemberByName(ctx context.Context, name string) (Member, error) {
 func memberByName(ctx context.Context, q querier, name string) (Member, error) {
 	var m Member
 	err := q.QueryRowContext(ctx, `SELECT m.id, m.name, m.is_owner, coalesce(s.client, '')
-		FROM members m LEFT JOIN sessions s ON s.member_id = m.id WHERE m.name = ?`, name).Scan(&m.ID, &m.Name, &m.Owner, &m.Client)
+		FROM members m LEFT JOIN sessions s ON s.member_id = m.id WHERE m.name = ? AND `+present, name).Scan(&m.ID, &m.Name, &m.Owner, &m.Client)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, fail(KindNotFound, "there is no member named %q", name)
 	}
@@ -277,7 +277,7 @@ func (s *Store) Members(ctx context.Context) ([]MemberStatus, error) {
 			LEFT JOIN sessions s ON s.member_id = m.id
 			LEFT JOIN watchers w ON w.client = s.client AND w.session_id = s.session_id
 			LEFT JOIN watchers n ON n.client = '' AND n.session_id = m.name
-			ORDER BY m.name`)
+			WHERE `+present+` ORDER BY m.name`)
 		return err
 	})
 	if err != nil {

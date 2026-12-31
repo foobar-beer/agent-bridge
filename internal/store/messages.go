@@ -33,11 +33,14 @@ type Delivery struct {
 // SendRequest is a new message. Without ThreadID and ReplyTo it starts a thread and needs Title and
 // To. Otherwise To adds participants to the thread.
 type SendRequest struct {
-	From       Member
-	ThreadID   int64
-	ReplyTo    int64
-	Title      string
-	To         []string
+	From     Member
+	ThreadID int64
+	ReplyTo  int64
+	Title    string
+	To       []string
+	// Everybody adds all members at the time of sending, without the owner and those in Except.
+	Everybody  bool
+	Except     []string
 	Body       string
 	NeedsOwner bool
 }
@@ -70,6 +73,14 @@ func (s *Store) send(ctx context.Context, tx *sql.Tx, req SendRequest) (SendResu
 
 	// The recipients come first, so that a misspelled name creates nothing.
 	added := []Member{req.From}
+	if req.Everybody {
+		names, err := collect(ctx, tx, func(r *sql.Rows) (name string, err error) { return name, r.Scan(&name) },
+			"SELECT m.name FROM members m WHERE m.is_owner = 0 AND m.id <> ? AND "+present+" ORDER BY m.name", req.From.ID)
+		if err != nil {
+			return none, err
+		}
+		req.To = slices.Concat(req.To, slices.DeleteFunc(names, func(name string) bool { return slices.Contains(req.Except, name) }))
+	}
 	for _, name := range req.To {
 		m, err := memberByName(ctx, tx, name)
 		if err != nil {
@@ -85,7 +96,7 @@ func (s *Store) send(ctx context.Context, tx *sql.Tx, req SendRequest) (SendResu
 		var threadID int64
 		err := tx.QueryRowContext(ctx, "SELECT thread_id FROM messages WHERE id = ?", req.ReplyTo).Scan(&threadID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return none, noMessage(req.ReplyTo)
+			return none, missing(ctx, tx, "messages", req.ReplyTo)
 		}
 		if err != nil {
 			return none, err
@@ -137,7 +148,7 @@ func (s *Store) send(ctx context.Context, tx *sql.Tx, req SendRequest) (SendResu
 
 	// A message that needs the owner reaches the owner, who does not become a participant by that.
 	res.To, err = collect(ctx, tx, func(r *sql.Rows) (name string, err error) { return name, r.Scan(&name) },
-		`SELECT m.name FROM members m WHERE m.id <> ?1 AND
+		`SELECT m.name FROM members m WHERE m.id <> ?1 AND `+present+` AND
 			(m.id IN (SELECT member_id FROM participants WHERE thread_id = ?2) OR (?3 AND m.is_owner)) ORDER BY m.name`,
 		req.From.ID, t.ID, req.NeedsOwner)
 	if err != nil {
@@ -230,7 +241,7 @@ func (s *Store) Read(ctx context.Context, m Member, ids []int64) ([]Message, err
 				return err
 			}
 			if len(found) == 0 {
-				return noMessage(id)
+				return missing(ctx, tx, "messages", id)
 			}
 			list = append(list, found...)
 		}
@@ -252,14 +263,19 @@ func (s *Store) Ack(ctx context.Context, m Member, ids []int64) error {
 			if n, err := res.RowsAffected(); err != nil {
 				return err
 			} else if n == 0 {
+				var exists bool
+				if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM messages WHERE id = ?)", id).Scan(&exists); err != nil {
+					return err
+				}
+				if !exists {
+					return missing(ctx, tx, "messages", id)
+				}
 				return fail(KindNotFound, "no message m%d was sent to %s", id, m.Name)
 			}
 		}
 		return nil
 	})
 }
-
-func noMessage(id int64) error { return fail(KindNotFound, "there is no message m%d", id) }
 
 // messages loads messages with their deliveries. where is a condition on the message m.
 func messages(ctx context.Context, q querier, where string, arg any) ([]Message, error) {

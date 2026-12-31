@@ -13,6 +13,7 @@ import (
 	"github.com/foobar-beer/agent-bridge/internal/app"
 	"github.com/foobar-beer/agent-bridge/internal/identity"
 	"github.com/foobar-beer/agent-bridge/internal/store"
+	"github.com/foobar-beer/agent-bridge/internal/text"
 )
 
 func find(name string) (command, bool) {
@@ -47,6 +48,21 @@ error names the command to use.`,
 		},
 		{name: "leave", usage: "leave", summary: "Release the name of this session", caller: true, setup: leave,
 			details: "The mailbox stays. The next session that joins under the name finds its messages."},
+		{
+			name:    "remove",
+			usage:   "remove NAME [--with-threads] [--yes] | remove --away [--with-threads] [--yes]",
+			summary: "Remove members that are not needed any more",
+			details: `
+Only the owner can do that. A removed member is in no list and gets no messages. Its conversations
+stay readable. A session that joins under the name later starts with an empty mailbox. --away
+removes every member whose session is away and never one that is live or maybe live.
+--with-threads also deletes every conversation the members take part in, for everybody.
+
+Without --yes the command only says what would go when something would be lost: conversations,
+unread messages or the name of a session that may still be live. That list is no promise: --yes
+acts on what it finds when it runs and prints what it removed and deleted.`,
+			caller: true, setup: remove,
+		},
 		{name: "who", usage: "who", summary: "List the members and whether they can be woken", caller: true, setup: who},
 		{
 			name:    "send",
@@ -64,12 +80,14 @@ to every participant of the thread. With --thread, --to adds participants.`,
 		{name: "ack", usage: "ack MESSAGE...", summary: "Tell the sender that you took care of a message", caller: true, setup: ack},
 		{
 			name:    "thread",
-			usage:   "thread [list [--all]] | thread show THREAD | thread done THREAD | thread continue THREAD",
-			summary: "List, show, close or continue threads",
+			usage:   "thread [list [--all]] | thread show THREAD | thread done THREAD | thread continue THREAD | thread delete THREAD --yes",
+			summary: "List, show, close, continue or delete threads",
 			details: `
 list shows the threads you take part in, the owner sees all of them. show prints a whole thread
 and marks nothing as read. done closes a thread. continue is for the owner: it opens a paused or
-finished thread again.`,
+finished thread again. delete is for the owner too: it removes a thread with all of its messages for
+good. Without --yes it only says what it would remove. With --yes it also deletes messages that
+arrived since then and prints how many went.`,
 			caller: true, setup: thread,
 		},
 		{
@@ -82,6 +100,11 @@ nothing until the session joins. A newer watcher of the same session replaces an
 owner's watcher also prints a line when a thread is paused.`,
 			caller: true, setup: watch,
 		},
+		{name: "ui", usage: "ui", summary: "Open the terminal app of the owner", setup: ui,
+			details: `
+The app shows every thread live. The owner reads and answers there, starts threads, joins them,
+marks them as done, continues paused ones and deletes them. It always acts as the owner from
+config.json, so it does not start inside an AI session. The key ? shows the keys.`},
 		{name: "export", usage: "export [THREAD...]", summary: "Print threads as Markdown", setup: export,
 			details: "Without an argument it exports every thread. It marks nothing as read."},
 		{name: "version", usage: "version", summary: "Print the version", setup: version},
@@ -147,13 +170,13 @@ func join(fs *flag.FlagSet) runner {
 			fmt.Fprintf(c.Stdout, "It was %s before.\n", res.Previous)
 		}
 		if res.Replaced != "" {
-			fmt.Fprintf(c.Stdout, "The session that had the name lost it (it was %s).\n", presenceText(res.Replaced))
+			fmt.Fprintf(c.Stdout, "The session that had the name lost it (it was %s).\n", text.Presence(res.Replaced))
 		}
 		if env := c.Getenv(app.Env("AS")); env != "" && env != res.Name && env != c.config.Owner {
-			fmt.Fprintf(c.Stdout, "Note: %s is set to %s and goes before the session.\n", app.Env("AS"), display(env))
+			fmt.Fprintf(c.Stdout, "Note: %s is set to %s and goes before the session.\n", app.Env("AS"), text.Clean(env))
 		}
 		if res.Unread > 0 {
-			fmt.Fprintf(c.Stdout, "%s waiting, see: %s inbox\n", count(res.Unread, "unread message"), app.Name)
+			fmt.Fprintf(c.Stdout, "%s waiting, see: %s inbox\n", text.Count(res.Unread, "unread message"), app.Name)
 		}
 		return nil
 	}
@@ -220,6 +243,41 @@ func leave(*flag.FlagSet) runner {
 	}
 }
 
+func remove(fs *flag.FlagSet) runner {
+	away := fs.Bool("away", false, "remove every member whose session is away")
+	withThreads := fs.Bool("with-threads", false, "also delete every conversation they take part in")
+	yes := fs.Bool("yes", false, "really remove, which cannot be undone")
+	return func(ctx context.Context, c *call, args []string) error {
+		req := store.RemoveRequest{WithThreads: *withThreads, Confirmed: *yes}
+		switch {
+		case *away && len(args) > 0:
+			return usagef("use either a name or --away")
+		case !*away && len(args) != 1:
+			return usagef("remove needs one name or --away")
+		case !*away:
+			if req.Name = args[0]; req.Name == "" {
+				return usagef("remove needs one name or --away")
+			}
+		}
+		m, err := c.member(ctx)
+		if err != nil {
+			return err
+		}
+		res, err := c.store.Remove(ctx, m, req)
+		if err != nil {
+			return err
+		}
+		if c.json {
+			return writeJSON(c.Stdout, struct {
+				store.Removal
+				WithThreads bool `json:"with_threads"`
+			}{res, *withThreads})
+		}
+		printRemoval(c.Stdout, res, *withThreads)
+		return nil
+	}
+}
+
 func who(*flag.FlagSet) runner {
 	return func(ctx context.Context, c *call, args []string) error {
 		if err := noArgs(args); err != nil {
@@ -246,7 +304,7 @@ func who(*flag.FlagSet) runner {
 			return writeJSON(c.Stdout, out)
 		}
 		if unknown != nil {
-			fmt.Fprintf(c.Stderr, "Nobody in this list is marked as you: %s\n", display(c.explain(unknown)))
+			fmt.Fprintf(c.Stderr, "Nobody in this list is marked as you: %s\n", text.Clean(c.explain(unknown)))
 		}
 		printMembers(c.Stdout, members, me.Name)
 		return nil
@@ -443,25 +501,29 @@ func ack(*flag.FlagSet) runner {
 		if c.json {
 			return writeJSON(c.Stdout, map[string]any{"acknowledged": ids})
 		}
-		fmt.Fprintf(c.Stdout, "Acknowledged %s.\n", count(len(ids), "message"))
+		fmt.Fprintf(c.Stdout, "Acknowledged %s.\n", text.Count(len(ids), "message"))
 		return nil
 	}
 }
 
 func thread(fs *flag.FlagSet) runner {
 	all := fs.Bool("all", false, "list every thread")
+	yes := fs.Bool("yes", false, "really delete the thread, which cannot be undone")
 	return func(ctx context.Context, c *call, args []string) error {
 		if len(args) == 0 {
 			args = []string{"list"}
 		}
 		action, args := args[0], args[1:]
+		if *yes && action != "delete" {
+			return usagef("--yes belongs to thread delete")
+		}
 		if action == "list" {
 			if err := noArgs(args); err != nil {
 				return err
 			}
 			return c.listThreads(ctx, *all)
 		}
-		if !slices.Contains([]string{"show", "done", "continue"}, action) {
+		if !slices.Contains([]string{"show", "done", "continue", "delete"}, action) {
 			return usagef("thread has no action %q", action)
 		}
 		if *all {
@@ -507,6 +569,9 @@ func thread(fs *flag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
+		if action == "delete" {
+			return c.deleteThread(ctx, m, id, *yes)
+		}
 		state := store.ThreadOpen
 		if action == "done" {
 			state, err = store.ThreadDone, c.store.Finish(ctx, m, id)
@@ -522,6 +587,23 @@ func thread(fs *flag.FlagSet) runner {
 		fmt.Fprintf(c.Stdout, "Thread t%d is %s.\n", id, state)
 		return nil
 	}
+}
+
+func (c *call) deleteThread(ctx context.Context, m store.Member, id int64, yes bool) error {
+	t, err := c.store.Delete(ctx, m, id, !yes)
+	if err != nil {
+		return err
+	}
+	if c.json {
+		return writeJSON(c.Stdout, map[string]any{"id": id, "title": t.Title, "message_count": t.MessageCount, "deleted": yes})
+	}
+	what := fmt.Sprintf("t%d %q with %s", id, text.Clean(t.Title), text.Count(t.MessageCount, "message"))
+	if yes {
+		fmt.Fprintf(c.Stdout, "Deleted %s.\n", what)
+	} else {
+		fmt.Fprintf(c.Stdout, "Nothing was deleted. This removes %s for everybody and cannot be undone. Add --yes to do it.\n", what)
+	}
+	return nil
 }
 
 // continueCommand is what the owner runs to continue a thread, from any shell.

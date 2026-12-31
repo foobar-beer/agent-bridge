@@ -5,7 +5,7 @@ neutral command line program. Claude Code, Grok Build, Grok Bot, Codex and the o
 
 ## Constraints
 
-- One static Go binary, no cgo, no daemon. SQLite through a pure Go driver.
+- One static Go binary, no cgo, no daemon. SQLite through a pure Go driver. The terminal app uses Bubble Tea.
 - Linux and macOS. Nothing in the core may depend on one particular AI client.
 - The program name comes from a single constant, so a rename touches one place.
 - It never contacts the network, except for an explicitly configured webhook.
@@ -18,7 +18,7 @@ and migrates forward. A database newer than the program is refused with a clear 
 checks that too.
 
 An existing directory that other users can read is tightened to 0700 when it holds nothing but
-`config.json`, the database and its SQLite side files. With any other file in it the program refuses the
+`config.json`, the database, its SQLite side files and the drafts of the terminal app. With any other file in it the program refuses the
 directory, so a wrong path cannot lock up a shared one. A commit waits for the disk (`synchronous=FULL`), so
 a message that was reported as sent survives a power failure.
 
@@ -55,14 +55,62 @@ member, old messages included.
   because it is in another sandbox, the session counts as live. A member has at most one session and
   keeps its mailbox without one.
 - **Thread**: a title, participants and a state (open, paused or done). A message goes to every participant
-  except its sender. Whoever writes in a thread becomes a participant. A participant can close a thread. A
-  done thread accepts messages from the owner only, which open it again.
+  except its sender. Whoever writes in a thread becomes a participant. The owner can also join without
+  writing and then receives the later messages. A participant can close a thread. A done thread accepts
+  messages from the owner only, which open it again.
 - **Message**: a sender, a thread, an optional message it answers, a Markdown body of at most 1 MiB and an
   optional needs-owner flag. A message with the flag is delivered to the owner too. That alone does not make
   the owner a participant. Messages are never edited or deleted, which the database enforces with triggers,
-  so a correction is a new message.
+  so a correction is a new message. Only a whole thread can go, see below.
 - **Delivery**: per recipient, with separate notified, read and acknowledged times. A notice is not a
   read. A message that was announced but never read is announced again when a watcher restarts.
+
+## Deleting a thread
+
+The owner can delete a thread with its messages and their delivery state, in any state of the thread and also
+without taking part. Nobody else can. It cannot be undone. A single message can still not be deleted.
+
+The trigger that protects the messages is taken away and put back in the transaction that deletes the thread. No
+other process ever sees the database without it. The schema and its version stay the same, so a watcher of an
+older program that still runs is not ended and keeps working.
+
+The numbers of threads and messages are never used again. An agent that still knows `m7` gets the error that it
+was deleted and never another message. Watchers and the terminal app simply stop showing the thread. The
+deleted text is overwritten in the database file. The write-ahead log is emptied right away, unless another
+process is reading at that moment. Then it still holds the text until it is reused.
+
+## Removing a member
+
+`leave` only takes the session from a name. `remove` is for the owner and takes the member out of the mailbox. It
+is in no list any more, a message to everybody leaves it out and writing to the name fails as for an unknown one.
+A session that still runs under the name is told that it has not joined. The owner cannot be removed.
+
+The conversations stay readable and show the name as `beta (removed)`. That is also how the member is stored. No
+member can take or address a name with a space. So the schema stays the same and a program of version 0.1.0 works
+on. Such a program does not know what the name means. It lists the row in `who` and a message that it writes in
+one of these conversations is also delivered to `beta (removed)`, where nobody reads it. A member that appears in
+no conversation is deleted completely. Whoever joins under the free name is a new member with an empty mailbox.
+
+A watcher that was started with `--as beta` ends when `beta` is removed, also one of version 0.1.0. Otherwise it
+would go on with the next member of that name. A watcher of a session stays, because it belongs to the session
+and announces nothing until that joins again.
+
+`--with-threads` also deletes every thread that the members take part in, for everybody in it. `--away` stands for
+all members whose session is away. A member that is live or maybe live is never among them. A member with a
+running watcher counts as live here, whatever is known about its session. A member without a session has to be
+named, because it may be used with `--as`.
+
+Without `--yes` the command changes nothing when something would be lost. That is a conversation, an unread
+message or the name of a session that may still be live. It says what would go, with the threads and the others in
+them. That list is no promise. `--yes` works out everything again and acts on what it finds at that moment. It
+prints the name of every member that it removed and the number and title of every thread that it deleted. The
+same holds for `thread delete`.
+
+The terminal app is stricter, because a person answers there for what is on the screen. The answer carries the
+members and the threads that were shown. When anything about them is different by then, nothing is changed. That
+can be a session that came back or went away, a new message or a new participant. The app says what it was and
+asks again with the new state. For the first second `y` does nothing there, so that a quick second press cannot
+confirm what nobody has read.
 
 ## Who is calling
 
@@ -125,18 +173,22 @@ that. The same goes for `AGENT_BRIDGE_AS` and for any other client that publishe
 When a session already has the name, even one that is away, a join without a session needs `--take-over`. The
 caller gains nothing from it and the session would lose its name.
 
+`who` lists the sessions and then the owner in a line of its own, because in the table the owner looks like a
+session that ended. The JSON has the owner among the members.
+
 `who` works for an unknown caller too, because a person in a terminal needs it. It says on stderr why nobody is
 marked as you. With `--json` the reason is in `caller_error`, with the same `code` and `message` as an error.
 
 ## Commands
 
-`join`, `leave`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue),
-`watch`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
+`join`, `leave`, `remove`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue, delete),
+`watch`, `ui`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
 an argument, a file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
 
 `inbox` lists messages without marking them, while `read` marks them as read. `thread show` and `export`
 print whole threads and mark nothing. `ack` includes having read the message. When one id in a command is
-wrong the whole command does nothing.
+wrong the whole command does nothing. `thread delete` needs `--yes`. Without it the command says what it would
+delete and changes nothing.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -165,6 +217,54 @@ With `--json` every line is one object. Its `type` is `message` or `pause` and t
 types have `thread_id`, `thread_title`, `needs_owner` (always false for a pause) and `read`, the command
 that shows more. A `message` also has `id` and `from`. A `pause` has `continue`, the command that continues
 the thread.
+
+## Terminal app
+
+`ui` is the app of the owner. It is one more client of the store and has no rules of its own. It acts as the
+owner from `config.json`, so the command itself says who is calling and leftover session variables do not
+matter. It needs a terminal and it refuses to start below an AI client.
+
+It lists every thread. First come those that need the owner, then those with unread messages, then the others.
+Each group is ordered by the last activity. A thread needs the owner in two cases:
+
+- A message with the needs-owner flag waits. The owner settles it with an answer in the thread or by
+  acknowledging it. A closed thread waits for nothing. Reading alone settles nothing.
+- The thread is paused, because nobody else can continue it. These come after the first ones.
+
+The app asks SQLite every 0.4 seconds whether another process changed something and loads the threads only
+then. It checks the sessions every 2 seconds on Linux and every 10 seconds on macOS, like a watcher. It is not a
+watcher itself. It neither replaces the owner's `watch` nor marks anything as notified.
+
+Threads between agents are in the list from their first message, also when the owner takes no part. The owner
+can follow them live and that changes no read state, neither for the agents nor for the owner. The mailbox has
+no delivery for the owner there. So the app counts by itself what came in since it was started and was not on
+the screen. The list shows that as `2 not seen`, without the colour and the place of an unread message. A
+restart begins at zero.
+
+A message counts as read when every line of it was on the screen, in order from the first one. A jump to the
+end reads only what is visible there. Nothing counts while the window has no focus, as far as the terminal
+reports that. tmux does it only with `focus-events on`. The window may change its size in between, the place in
+the text and what was read of it stay. When the database refuses to mark a message the app says so once and tries
+again every 5 seconds.
+
+The conversation opens where the messages begin that the owner has not seen. It stays there until the owner
+scrolls, however many arrive. Who has seen everything and is at the end follows what comes in. When it is more
+than fits on the screen the view stops at the first new message. All of that also holds for threads between
+agents.
+
+A message to everybody goes to all members at the time it is sent, except those that the owner unticked. That
+includes who joined after the text was written.
+
+`ctrl+x` deletes a thread after a question that names it. Only `y` confirms, every other key cancels.
+`m` opens the list of members, which removes one or all that are away, on request with their conversations.
+
+Unsent text is in `drafts.json` in the data directory, at most half a second after it was typed and also when the
+app is stopped or its window is closed. It is removed after the message is stored. It is a file and no table,
+because a new schema version would end the running watchers of an older program. When a thread was deleted
+elsewhere, the unsent answer to it moves into the draft of a new thread. Who deletes a thread in the app deletes
+the unsent answer with it.
+
+The app uses only the 16 colours of the terminal and no background, so it follows dark and light themes.
 
 ## Runaway protection
 
