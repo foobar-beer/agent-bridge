@@ -168,22 +168,34 @@ func classify(err error) (int, string) {
 	return exitError, "error"
 }
 
+// errorObject is an error in the JSON output.
+type errorObject struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// explain returns the message of an error. When it is not clear who is calling it also says that the
+// environment variable was ignored.
+func (c *call) explain(err error) string {
+	if code, _ := classify(err); code == exitCaller && c.ignored != "" {
+		return err.Error() + ". " + c.ignored
+	}
+	return err.Error()
+}
+
 // fail prints an error and returns its exit code.
 func (c *call) fail(cmd command, err error) int {
 	code, kind := classify(err)
-	message := err.Error()
-	if code == exitCaller && c.ignored != "" {
-		message += ". " + c.ignored
-	}
+	message := c.explain(err)
 	if c.json {
-		writeJSON(c.Stderr, map[string]any{"error": map[string]string{"code": kind, "message": message}})
+		writeJSON(c.Stderr, map[string]any{"error": errorObject{kind, message}})
 		return code
 	}
 	fmt.Fprintf(c.Stderr, "%s: %s\n", strings.TrimSpace(app.Name+" "+cmd.name), display(message))
 	switch {
 	case kind == "usage":
 		fmt.Fprintf(c.Stderr, "Usage: %s %s\n", app.Name, cmd.usage)
-	case kind == "unknown_caller" && c.ignored == "":
+	case kind == "unknown_caller" && c.ignored == "" && cmd.caller:
 		fmt.Fprintf(c.Stderr, "Say who you are with --as NAME or with %s.\n", app.Env("AS"))
 	case kind == string(store.KindNotJoined):
 		fmt.Fprintf(c.Stderr, "Join first: %s join NAME\n", app.Name)

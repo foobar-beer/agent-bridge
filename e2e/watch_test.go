@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -130,8 +131,8 @@ func TestTheAnnouncedCommandWorks(t *testing.T) {
 			join:  []string{bridge, "join", "receiver", "--client", "script", "--session", odd},
 			watch: []string{bridge, "watch", "--client", "script", "--session", odd},
 		},
-		"flag":     {join: []string{bridge, "join", "receiver"}, watch: []string{bridge, "watch", "--as", "receiver"}},
-		"variable": {join: []string{bridge, "join", "receiver"}, watch: []string{"env", "AGENT_BRIDGE_AS=receiver", bridge, "watch"}},
+		"flag":     {join: []string{bridge, "join", "receiver", "--no-session"}, watch: []string{bridge, "watch", "--as", "receiver"}},
+		"variable": {join: []string{bridge, "join", "receiver", "--no-session"}, watch: []string{"env", "AGENT_BRIDGE_AS=receiver", bridge, "watch"}},
 		"client process": {
 			join:   inClaude("c1", bridge, "join", "receiver"),
 			watch:  inClaude("c1", bridge, "watch"),
@@ -183,7 +184,7 @@ func TestAPauseHoldsBackTheAgentsAndNotTheOwner(t *testing.T) {
 	m2 := b.send("--as", "sender", "--thread", id, "x")
 	agent.expect(onTime, m1.ID, m2.ID)
 	m3 := b.send("--as", "sender", "--thread", id, "x")
-	paused := fmt.Sprintf(`t%s "Loop" is paused, because it got too many messages without you. Read it with: agent-bridge thread show t%[1]s`, id)
+	paused := fmt.Sprintf(`t%s "Loop" is paused, because it got too many messages without you. Read it with: agent-bridge thread show t%[1]s and continue it with: agent-bridge thread continue t%[1]s --as jane`, id)
 	if line := owner.next(onTime); line != paused {
 		t.Fatalf("the owner's watcher printed %q, want %q", line, paused)
 	}
@@ -195,8 +196,21 @@ func TestAPauseHoldsBackTheAgentsAndNotTheOwner(t *testing.T) {
 	owner.silent(1200 * time.Millisecond)
 	agent.silent(100 * time.Millisecond)
 
-	b.ok("thread", "continue", id, "--as", "jane")
+	// The printed commands are run as they are.
+	commands := regexp.MustCompile(`with: (.*) and continue it with: (.*)$`).FindStringSubmatch(paused)
+	shown := b.run(0, "sh", "-c", commands[1]).out
+	if !strings.Contains(shown, "\nThe owner can continue it with: "+commands[2]+"\n") {
+		t.Errorf("%s printed\n%s", commands[1], shown)
+	}
+	type thread struct{ Continue string }
+	if got := parseJSON[thread](t, b.ok("thread", "show", id, "--json")).Continue; got != commands[2] {
+		t.Errorf("the JSON of the thread says %q", got)
+	}
+	b.run(0, "sh", "-c", commands[2])
 	agent.expect(onTime, m3.ID, m4.ID, m5.ID)
+	if out := b.ok("thread", "show", id); strings.Contains(out, "can continue") {
+		t.Errorf("an open thread can be continued:\n%s", out)
+	}
 	owner.silent(1200 * time.Millisecond)
 
 	// The next pause is a new one.
@@ -205,6 +219,12 @@ func TestAPauseHoldsBackTheAgentsAndNotTheOwner(t *testing.T) {
 	}
 	if line := owner.next(onTime); line != paused {
 		t.Errorf("at the second pause the owner's watcher printed %q", line)
+	}
+	type notice struct{ Type, Read, Continue string }
+	second := b.watch(bridge, "watch", "--as", "jane", "--json")
+	second.next(startup) // The message that needs the owner.
+	if n := parseJSON[notice](t, second.next(startup)); n != (notice{"pause", commands[1], commands[2]}) {
+		t.Errorf("the JSON notice is %+v", n)
 	}
 }
 

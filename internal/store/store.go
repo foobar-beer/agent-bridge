@@ -53,7 +53,7 @@ type Store struct {
 
 // Open opens the mailbox in dir. It creates and migrates it when needed.
 func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
-	if err := checkName(opt.Config.Owner); err != nil {
+	if err := CheckName(opt.Config.Owner); err != nil {
 		return nil, config.Errorf(dir, "owner: %v", err)
 	}
 	path := filepath.Join(dir, FileName)

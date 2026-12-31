@@ -29,12 +29,16 @@ func commands() []command {
 	return []command{
 		{
 			name:    "join",
-			usage:   "join NAME [--take-over] [--client NAME --session ID]",
+			usage:   "join NAME [--take-over] [--client NAME --session ID | --no-session]",
 			summary: "Give this session a name",
 			details: `
 The name is a role such as marketing-bot. It stays with the session after a resume. A name that
-another session uses needs --take-over. So does any name that has a session when you join without one. Without an AI session the member is created, but nothing is
-bound to it, so every later command needs --as NAME.`,
+another session uses needs --take-over.
+
+--no-session creates the mailbox without binding a session to it. Every later command needs
+--as NAME then, also watch. A plain terminal without an AI session does that by itself. An AI client
+whose session cannot be determined has to ask for it, otherwise it would believe that it joined.
+This kind of join needs --take-over for every name that has a session.`,
 			setup: join,
 		},
 		{name: "leave", usage: "leave", summary: "Release the name of this session", caller: true, setup: leave,
@@ -45,8 +49,8 @@ bound to it, so every later command needs --as NAME.`,
 			usage:   "send --to NAME[,NAME] --title TITLE [BODY] | send --thread ID [--to NAME] [BODY]",
 			summary: "Start a thread or write to one",
 			details: `
-BODY is Markdown. It comes from the argument, from --file or from standard input. The message goes to
-every participant of the thread. With --thread, --to adds participants.`,
+BODY is Markdown. It comes from the argument, from --file or from standard input. The message goes
+to every participant of the thread. With --thread, --to adds participants.`,
 			caller: true, setup: send,
 		},
 		{name: "reply", usage: "reply MESSAGE [BODY]", summary: "Answer a message in its thread", caller: true, setup: reply,
@@ -59,9 +63,9 @@ every participant of the thread. With --thread, --to adds participants.`,
 			usage:   "thread [list [--all]] | thread show THREAD | thread done THREAD | thread continue THREAD",
 			summary: "List, show, close or continue threads",
 			details: `
-list shows the threads you take part in, the owner sees all of them. show prints a whole thread and
-marks nothing as read. done closes a thread. continue is for the owner: it opens a paused or finished
-thread again.`,
+list shows the threads you take part in, the owner sees all of them. show prints a whole thread
+and marks nothing as read. done closes a thread. continue is for the owner: it opens a paused or
+finished thread again.`,
 			caller: true, setup: thread,
 		},
 		{
@@ -70,8 +74,8 @@ thread again.`,
 			summary: "Print one line for every new message until the client ends",
 			details: `
 It prints the unread messages first and then every new one. The body is never printed. It prints
-nothing until the session joins. A newer watcher of the same session replaces an older one. The owner's
-watcher also prints a line when a thread is paused.`,
+nothing until the session joins. A newer watcher of the same session replaces an older one. The
+owner's watcher also prints a line when a thread is paused.`,
 			caller: true, setup: watch,
 		},
 		{name: "export", usage: "export [THREAD...]", summary: "Print threads as Markdown", setup: export,
@@ -91,32 +95,30 @@ func join(fs *flag.FlagSet) runner {
 	takeOver := fs.Bool("take-over", false, "take the name from another session")
 	client := fs.String("client", "", "`name` of the AI client, for hooks (needs --session)")
 	session := fs.String("session", "", "session `id` in that client, for hooks (needs --client)")
+	noSession := fs.Bool("no-session", false, "create the mailbox without binding a session to it")
 	return func(ctx context.Context, c *call, args []string) error {
 		if len(args) != 1 {
 			return usagef("join needs exactly one name")
+		}
+		if err := store.CheckName(args[0]); err != nil {
+			return err
 		}
 		c.client, c.session = *client, *session
 		if err := c.checkCaller(); err != nil {
 			return err
 		}
+		if *noSession && c.client != "" {
+			return usagef("--no-session does not go with --client and --session")
+		}
 		req := store.JoinRequest{Name: args[0], TakeOver: *takeOver}
 
-		var s identity.Session
-		var err error
-		if c.client != "" {
-			s = c.resolver().Explicit(c.client, c.session)
-		} else {
-			s, err = c.resolver().Session()
+		s, reason, err := c.joining(*noSession)
+		if err != nil {
+			return cannotJoin(err, req)
 		}
-		var unknown *identity.UnknownError
-		if errors.As(err, &unknown) {
-			err = nil
-		} else if err == nil {
+		if reason == "" {
 			k := key(s)
 			req.Session, req.Process = &k, process(s.Process)
-		}
-		if err != nil {
-			return err
 		}
 
 		if err := c.open(ctx); err != nil {
@@ -127,12 +129,15 @@ func join(fs *flag.FlagSet) runner {
 			return err
 		}
 		if c.json {
-			return writeJSON(c.Stdout, res)
+			return writeJSON(c.Stdout, struct {
+				store.JoinResult
+				Reason string `json:"reason,omitempty"`
+			}{res, reason})
 		}
 		if res.Bound {
 			fmt.Fprintf(c.Stdout, "This %s session is %s.\n", s.Client, res.Name)
 		} else {
-			fmt.Fprintf(c.Stdout, "%s has a mailbox, but no session is bound to it: %s. Add --as %s to every command.\n", res.Name, unknown.Reason, res.Name)
+			fmt.Fprintf(c.Stdout, "%s has a mailbox, but no session is bound to it: %s. Add --as %s to every command, also to watch.\n", res.Name, reason, res.Name)
 		}
 		if res.Previous != "" {
 			fmt.Fprintf(c.Stdout, "It was %s before.\n", res.Previous)
@@ -148,6 +153,41 @@ func join(fs *flag.FlagSet) runner {
 		}
 		return nil
 	}
+}
+
+// joining returns the session to bind. When there is none on purpose it returns the reason instead.
+func (c *call) joining(noSession bool) (identity.Session, string, error) {
+	switch {
+	case noSession:
+		return identity.Session{}, "--no-session was given", nil
+	case c.client != "":
+		return c.resolver().Explicit(c.client, c.session), "", nil
+	}
+	s, err := c.resolver().Session()
+	var unknown *identity.UnknownError
+	if errors.As(err, &unknown) && unknown.NoSession {
+		return s, unknown.Reason, nil
+	}
+	return s, "", err
+}
+
+// cannotJoin explains what to do when there may be a session that could not be determined. A join
+// without it would look like a success and nobody would ever be woken.
+func cannotJoin(err error, req store.JoinRequest) error {
+	var unknown *identity.UnknownError
+	if !errors.As(err, &unknown) {
+		return err
+	}
+	message := unknown.Reason + ", so nothing was joined."
+	if unknown.Client != "" {
+		message += fmt.Sprintf(" If you know the session id, add --client %s --session ID.", unknown.Client)
+	}
+	command := fmt.Sprintf("%s join %s --no-session", app.Name, req.Name)
+	if req.TakeOver {
+		command += " --take-over"
+	}
+	message += fmt.Sprintf(" Without a session every later command needs --as %s, also watch. To join that way run: %s", req.Name, command)
+	return &identity.UnknownError{Reason: message}
 }
 
 func leave(*flag.FlagSet) runner {
@@ -179,16 +219,24 @@ func who(*flag.FlagSet) runner {
 			return err
 		}
 		// The list is useful without knowing the caller. Then nobody is marked as "you".
-		me, err := c.member(ctx)
-		if code, _ := classify(err); err != nil && code != exitCaller {
-			return err
+		me, unknown := c.member(ctx)
+		if code, _ := classify(unknown); unknown != nil && code != exitCaller {
+			return unknown
 		}
 		members, err := c.store.Members(ctx)
 		if err != nil {
 			return err
 		}
 		if c.json {
-			return writeJSON(c.Stdout, map[string]any{"you": me.Name, "members": members})
+			out := map[string]any{"you": me.Name, "members": members}
+			if unknown != nil {
+				_, kind := classify(unknown)
+				out["caller_error"] = errorObject{kind, c.explain(unknown)}
+			}
+			return writeJSON(c.Stdout, out)
+		}
+		if unknown != nil {
+			fmt.Fprintf(c.Stderr, "Nobody in this list is marked as you: %s\n", display(c.explain(unknown)))
 		}
 		printMembers(c.Stdout, members, me.Name)
 		return nil
@@ -420,9 +468,13 @@ func thread(fs *flag.FlagSet) runner {
 				return err
 			}
 			if c.json {
-				return writeJSON(c.Stdout, map[string]any{"notice": trustNotice, "thread": d})
+				out := map[string]any{"notice": trustNotice, "thread": d}
+				if d.State == store.ThreadPaused {
+					out["continue"] = c.continueCommand(id)
+				}
+				return writeJSON(c.Stdout, out)
 			}
-			printThread(c.Stdout, d)
+			printThread(c.Stdout, d, c.continueCommand(id))
 			return nil
 		}
 
@@ -445,6 +497,11 @@ func thread(fs *flag.FlagSet) runner {
 		fmt.Fprintf(c.Stdout, "Thread t%d is %s.\n", id, state)
 		return nil
 	}
+}
+
+// continueCommand is what the owner runs to continue a thread, from any shell.
+func (c *call) continueCommand(id int64) string {
+	return fmt.Sprintf("%s thread continue t%d --as %s", app.Name, id, quote(c.config.Owner))
 }
 
 func (c *call) listThreads(ctx context.Context, all bool) error {
@@ -500,7 +557,7 @@ func export(*flag.FlagSet) runner {
 			threads = append(threads, d)
 		}
 		if c.json {
-			return writeJSON(c.Stdout, map[string]any{"threads": threads})
+			return writeJSON(c.Stdout, map[string]any{"notice": trustNotice, "threads": threads})
 		}
 		printExport(c.Stdout, threads)
 		return nil

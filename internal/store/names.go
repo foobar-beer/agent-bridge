@@ -37,8 +37,8 @@ func words(list string) map[string]bool {
 	return set
 }
 
-// checkName accepts a kebab-case name that says more than which model is behind it.
-func checkName(name string) error {
+// CheckName accepts a kebab-case name that says more than which model is behind it.
+func CheckName(name string) error {
 	if len(name) > maxName || !kebab.MatchString(name) {
 		return fail(KindInvalid, "%q is not a valid member name: use lower case words joined by hyphens, such as marketing-bot, at most %d characters", name, maxName)
 	}

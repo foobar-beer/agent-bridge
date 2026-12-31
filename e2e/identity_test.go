@@ -77,7 +77,7 @@ func TestANameSurvivesAResume(t *testing.T) {
 
 func TestAJoinWithoutASessionLeavesTheSessionAlone(t *testing.T) {
 	b := newBox(t)
-	noSession := []string{claude, "--", bridge, "join", "receiver"}
+	noSession := []string{claude, "--", bridge, "join", "receiver", "--no-session"}
 	// Without a holder it creates the mailbox. It can be repeated.
 	b.runAll(0, noSession)
 	b.runAll(0, noSession)

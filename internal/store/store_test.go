@@ -177,13 +177,13 @@ func TestJoinRules(t *testing.T) {
 func TestNames(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"marketing-bot", "a", "claude-reviewer", "backend-2", "grok-bot", "code-build"} {
-		if err := checkName(name); err != nil {
+		if err := CheckName(name); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	for _, name := range []string{"", "claude", "grok", "gpt", "codex", "gpt-5", "claude-opus-4", "claude-code", "Writer", "a_b", "a--b",
 		"-a", "a-", "1a", "a b", "a\n", strings.Repeat("a", 65)} {
-		if checkName(name) == nil {
+		if CheckName(name) == nil {
 			t.Errorf("%q is accepted", name)
 		}
 	}

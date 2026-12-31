@@ -15,7 +15,14 @@ type Session struct {
 }
 
 // UnknownError says why the calling session cannot be determined.
-type UnknownError struct{ Reason string }
+type UnknownError struct {
+	Reason string
+	// NoSession is true when nothing points to an AI session. Otherwise there may be one that could
+	// not be determined.
+	NoSession bool
+	// Client is a client that should have published its session id and did not.
+	Client string
+}
 
 func (e *UnknownError) Error() string { return e.Reason }
 
@@ -45,18 +52,18 @@ func (r Resolver) Session() (Session, error) {
 	if !ok {
 		for _, k := range Known {
 			if k.SessionEnv != "" && r.Getenv(k.SessionEnv) != "" {
-				return Session{}, &UnknownError{fmt.Sprintf(
+				return Session{}, &UnknownError{Reason: fmt.Sprintf(
 					"%s is set, but no parent process is a known AI client, so the variable may be left over from another session", k.SessionEnv)}
 			}
 		}
-		return Session{}, &UnknownError{"no parent process is a known AI client"}
+		return Session{}, &UnknownError{Reason: "no parent process is a known AI client", NoSession: true}
 	}
 	if c.SessionEnv == "" {
-		return Session{}, &UnknownError{fmt.Sprintf("this runs inside %s, which does not tell its session id", c.Name)}
+		return Session{}, &UnknownError{Reason: fmt.Sprintf("this runs inside %s, which does not tell its session id", c.Name)}
 	}
 	id := r.Getenv(c.SessionEnv)
 	if id == "" {
-		return Session{}, &UnknownError{fmt.Sprintf("this runs inside %s, but %s is not set", c.Name, c.SessionEnv)}
+		return Session{}, &UnknownError{Reason: fmt.Sprintf("this runs inside %s, but %s is not set", c.Name, c.SessionEnv), Client: c.Name}
 	}
 	return Session{Client: c.Name, ID: id, Process: p}, nil
 }

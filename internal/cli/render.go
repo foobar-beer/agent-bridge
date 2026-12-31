@@ -185,8 +185,11 @@ func printThreads(w io.Writer, list []store.Thread) {
 	table(w, rows)
 }
 
-func printThread(w io.Writer, d store.ThreadDetail) {
+func printThread(w io.Writer, d store.ThreadDetail, continueCommand string) {
 	fmt.Fprintf(w, "t%d %q is %s. Participants: %s\n%s\n", d.ID, display(d.Title), d.State, strings.Join(d.Participants, ", "), trustNotice)
+	if d.State == store.ThreadPaused {
+		fmt.Fprintf(w, "The owner can continue it with: %s\n", continueCommand)
+	}
 	for _, m := range d.Messages {
 		fmt.Fprintln(w)
 		printMessage(w, m, false)
@@ -197,10 +200,12 @@ func printThread(w io.Writer, d store.ThreadDetail) {
 // another message that way.
 func printExport(w io.Writer, threads []store.ThreadDetail) {
 	stamp := func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") }
-	for i, d := range threads {
-		if i > 0 {
-			fmt.Fprintln(w)
-		}
+	if len(threads) == 0 {
+		return
+	}
+	fmt.Fprintln(w, trustNotice)
+	for _, d := range threads {
+		fmt.Fprintln(w)
 		fmt.Fprintf(w, "# t%d %s\n\nState: %s. Started: %s. Participants: %s.\n", d.ID, display(d.Title), d.State, stamp(d.CreatedAt), strings.Join(d.Participants, ", "))
 		for _, m := range d.Messages {
 			fmt.Fprintf(w, "\n## m%d from %s\n\nSent: %s.", m.ID, m.From, stamp(m.SentAt))

@@ -97,7 +97,7 @@ func (s *Store) presence(p Process) Presence {
 // is not known, because it may still be there. A caller without a session gets nothing from taking a
 // name, it would only cut off the session that has it. So it needs TakeOver for an away session too.
 func (s *Store) Join(ctx context.Context, req JoinRequest) (JoinResult, error) {
-	if err := checkName(req.Name); err != nil {
+	if err := CheckName(req.Name); err != nil {
 		return JoinResult{}, err
 	}
 	if req.Session != nil {

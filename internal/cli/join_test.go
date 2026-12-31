@@ -1,0 +1,209 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/foobar-beer/agent-bridge/internal/proc"
+)
+
+// processes is a process table with a shell in a terminal and one client of every kind.
+type processes map[int]proc.Process
+
+func (t processes) Lookup(pid int) (proc.Process, error) {
+	if p, ok := t[pid]; ok {
+		return p, nil
+	}
+	return proc.Process{}, proc.ErrGone
+}
+
+func (t processes) Ancestry(pid int) []proc.Process { return proc.Walk(t.Lookup, pid) }
+
+func (t processes) PollInterval() time.Duration { return time.Second }
+
+const (
+	shell = iota + 10
+	inClaude
+	inGrok
+	inCodex
+	inGrokBot
+)
+
+var machine = processes{
+	shell:     {PID: shell, PPID: 1, Name: "zsh"},
+	inClaude:  {PID: inClaude, PPID: shell, Name: "claude"},
+	inGrok:    {PID: inGrok, PPID: shell, Name: "grok"},
+	inCodex:   {PID: inCodex, PPID: shell, Name: "codex"},
+	inGrokBot: {PID: inGrokBot, PPID: shell, Name: "grok-bot"},
+}
+
+// terminal runs commands in this process, so that the test decides what runs above them.
+type terminal struct {
+	t      *testing.T
+	home   string
+	parent int
+	env    map[string]string
+}
+
+func (s terminal) run(args ...string) (code int, out, errOut string) {
+	s.t.Helper()
+	stdin, err := os.Open(os.DevNull)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer stdin.Close()
+	var o, e bytes.Buffer
+	code = Run(s.t.Context(), args, Env{
+		Stdin: stdin, Stdout: &o, Stderr: &e, Table: machine, PID: 1000, Parent: s.parent, Now: time.Now,
+		Getenv: func(k string) string {
+			if k == "AGENT_BRIDGE_HOME" {
+				return s.home
+			}
+			return s.env[k]
+		},
+	})
+	return code, o.String(), e.String()
+}
+
+func decode[T any](t *testing.T, s string) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal([]byte(s), &v); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, s)
+	}
+	return v
+}
+
+func TestJoinNeedsASessionOrAReason(t *testing.T) {
+	type joined struct {
+		Bound  bool
+		Reason string
+	}
+	for _, c := range []struct {
+		name   string
+		parent int
+		env    map[string]string
+		args   []string
+		// refused is a part of the error. Empty means that the join works.
+		refused string
+		bound   bool
+		reason  string
+	}{
+		{name: "a plain terminal", parent: shell, reason: "no parent process is a known AI client"},
+		{name: "a session", parent: inClaude, env: map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"}, bound: true},
+		{name: "a session of codex", parent: inCodex, env: map[string]string{"CODEX_THREAD_ID": "x1"}, bound: true},
+		{name: "a leftover variable", parent: shell, env: map[string]string{"GROK_SESSION_ID": "g1"}, refused: "GROK_SESSION_ID is set"},
+		{name: "claude without an id", parent: inClaude, refused: "add --client claude --session ID"},
+		{name: "grok without an id", parent: inGrok, refused: "add --client grok --session ID"},
+		{name: "codex without an id", parent: inCodex, refused: "add --client codex --session ID"},
+		{name: "grok without an id in claude", parent: inGrok, env: map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"}, refused: "GROK_SESSION_ID is not set"},
+		{name: "grok-bot", parent: inGrokBot, refused: "does not tell its session id"},
+		{name: "grok-bot with a session", parent: inGrokBot, args: []string{"--client", "grok-bot", "--session", "one"}, bound: true},
+		{name: "claude with --no-session", parent: inClaude, env: map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"},
+			args: []string{"--no-session"}, reason: "--no-session was given"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), parent: c.parent, env: c.env}
+			join := append([]string{"join", "helper"}, c.args...)
+			code, out, errOut := s.run(append(join, "--json")...)
+			if c.refused == "" {
+				want := joined{c.bound, c.reason}
+				if got := decode[joined](t, out); code != 0 || got != want {
+					t.Errorf("exit code %d and %+v, want %+v", code, got, want)
+				}
+				_, text, _ := s.run(join...)
+				if !c.bound && (!strings.Contains(text, c.reason) || !strings.Contains(text, "--as helper")) {
+					t.Errorf("the text is %q", text)
+				}
+				return
+			}
+
+			failure := decode[struct{ Error errorObject }](t, errOut).Error
+			if code != 3 || out != "" || failure.Code != "unknown_caller" || !strings.Contains(failure.Message, c.refused) {
+				t.Fatalf("exit code %d, output %q, error %+v", code, out, failure)
+			}
+			if code, _, text := s.run(join...); code != 3 || strings.TrimSpace(text) != "agent-bridge join: "+failure.Message {
+				t.Errorf("exit code %d and %q", code, text)
+			}
+			if code, _, _ := s.run("inbox", "--as", "helper"); code != 4 {
+				t.Errorf("the refused join created the member, exit code %d", code)
+			}
+			// The named command works and the mailbox can be used as described.
+			_, command, _ := strings.Cut(failure.Message, "run: ")
+			if command != "agent-bridge join helper --no-session" {
+				t.Fatalf("the command is %q", command)
+			}
+			if code, _, errOut := s.run(strings.Fields(command)[1:]...); code != 0 {
+				t.Errorf("%s: %s", command, errOut)
+			}
+			if code, _, errOut := s.run("inbox", "--as", "helper"); code != 0 {
+				t.Errorf("inbox --as helper: %s", errOut)
+			}
+		})
+	}
+
+	s := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), parent: inGrokBot}
+	if code, _, _ := s.run("join", "grok"); code != 2 {
+		t.Errorf("a name that is not allowed: exit code %d", code)
+	}
+	if code, _, _ := s.run("join", "helper", "--no-session", "--client", "x", "--session", "y"); code != 2 {
+		t.Errorf("--no-session with a session: exit code %d", code)
+	}
+	if _, _, errOut := s.run("join", "helper", "--take-over"); !strings.HasSuffix(errOut, "run: agent-bridge join helper --no-session --take-over\n") {
+		t.Errorf("with --take-over the error is %q", errOut)
+	}
+}
+
+func TestWhoSaysThatTheCallerIsNotKnown(t *testing.T) {
+	type output struct {
+		You         string
+		CallerError *errorObject `json:"caller_error"`
+	}
+	home := filepath.Join(t.TempDir(), "data")
+	for _, c := range []struct {
+		name       string
+		parent     int
+		env        map[string]string
+		code, text string
+	}{
+		{"a plain terminal", shell, nil, "unknown_caller", "no parent process is a known AI client"},
+		{"claude without an id", inClaude, nil, "unknown_caller", "CLAUDE_CODE_SESSION_ID is not set"},
+		{"an ignored variable", inClaude, map[string]string{"AGENT_BRIDGE_AS": "owner"}, "unknown_caller", "AGENT_BRIDGE_AS=owner was ignored"},
+		{"a session that has not joined", inClaude, map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"}, "not_joined", "has not joined"},
+	} {
+		s := terminal{t: t, home: home, parent: c.parent, env: c.env}
+		code, out, errOut := s.run("who")
+		if code != 0 || !strings.Contains(out, "owner (owner)") || !strings.Contains(errOut, c.text) {
+			t.Errorf("%s: exit code %d, output %q, error %q", c.name, code, out, errOut)
+		}
+		code, out, _ = s.run("who", "--json")
+		if got := decode[output](t, out); code != 0 || got.You != "" || got.CallerError == nil ||
+			got.CallerError.Code != c.code || !strings.Contains(got.CallerError.Message, c.text) {
+			t.Errorf("%s: exit code %d and %s", c.name, code, out)
+		}
+	}
+
+	s := terminal{t: t, home: home, parent: shell}
+	if _, _, errOut := s.run("who", "--as", "owner"); errOut != "" {
+		t.Errorf("a known caller: %q", errOut)
+	}
+	_, out, _ := s.run("who", "--as", "owner", "--json")
+	if got := decode[output](t, out); got.You != "owner" || got.CallerError != nil {
+		t.Errorf("a known caller: %s", out)
+	}
+}
+
+func TestHelpFitsATerminal(t *testing.T) {
+	for _, cmd := range commands() {
+		for _, line := range strings.Split(cmd.details, "\n") {
+			if len(line) > 100 {
+				t.Errorf("help %s has a line of %d characters: %s", cmd.name, len(line), line)
+			}
+		}
+	}
+}

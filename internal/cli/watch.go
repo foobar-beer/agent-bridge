@@ -130,15 +130,16 @@ func (c *call) announce(notices []store.Notice, w caller) error {
 	}
 	var b bytes.Buffer
 	for _, n := range notices {
-		command := fmt.Sprintf("%s read m%d", app.Name, n.ID) + c.identityFlags(w)
+		command, resume := fmt.Sprintf("%s read m%d", app.Name, n.ID)+c.identityFlags(w), ""
 		if n.Type == store.ThreadPause {
-			command = fmt.Sprintf("%s thread show t%d", app.Name, n.ThreadID)
+			command, resume = fmt.Sprintf("%s thread show t%d", app.Name, n.ThreadID), c.continueCommand(n.ThreadID)
 		}
 		if c.json {
 			line, err := json.Marshal(struct {
 				store.Notice
-				Read string `json:"read"`
-			}{n, command})
+				Read     string `json:"read"`
+				Continue string `json:"continue,omitempty"`
+			}{n, command, resume})
 			if err != nil {
 				return err
 			}
@@ -146,7 +147,7 @@ func (c *call) announce(notices []store.Notice, w caller) error {
 			continue
 		}
 		if n.Type == store.ThreadPause {
-			fmt.Fprintf(&b, "t%d %q is paused, because it got too many messages without you. Read it with: %s\n", n.ThreadID, n.ThreadTitle, command)
+			fmt.Fprintf(&b, "t%d %q is paused, because it got too many messages without you. Read it with: %s and continue it with: %s\n", n.ThreadID, n.ThreadTitle, command, resume)
 			continue
 		}
 		owner := ""
