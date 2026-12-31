@@ -674,6 +674,86 @@ func TestAThreadIsDeletedElsewhere(t *testing.T) {
 	s.shows("Threads", "Talk 4", "t1 was deleted.")
 }
 
+func TestRemoveMembers(t *testing.T) {
+	s := newScreen(t)
+	s.post("alpha", store.SendRequest{To: []string{"beta"}, Title: "Kept", Body: "x"})
+	s.post("beta", store.SendRequest{To: []string{"gamma"}, Title: "Shared", Body: "x"})
+	s.post("alpha", store.SendRequest{To: []string{"gamma"}, Title: "Other", Body: "x"})
+	s.start()
+	s.press("m")
+	s.shows("Members", "NAME", "CLIENT", "SESSION", "WATCHER", "UNREAD", "LAST SEEN", "▌ alpha", "live", "beta", "away", "gamma", "You: owner, no watcher")
+
+	// Cancel is the default.
+	s.press("down", "ctrl+x")
+	s.shows("Remove from the mailbox?", "beta, away, 1 unread message", "Conversations that stay readable: 2", "y yes, t also delete the conversations")
+	s.press("enter")
+	s.shows("Nothing was changed.")
+	s.press("ctrl+x", "t")
+	s.shows("beta, away", "Delete these conversations for everybody? This cannot be undone.",
+		`t1 "Kept" with 1 message, also with alpha`, `t2 "Shared" with 1 message, also with gamma`, "y yes, any other key no")
+	s.press("t")
+	s.shows("beta", "Nothing was changed.")
+
+	s.press("ctrl+x", "y")
+	s.shows("alpha", "▌ gamma", "Removed beta")
+	s.same("the conversations", len(s.threads), 3)
+	s.press("esc")
+	s.shows("Shared", "beta (removed)", "Kept", "beta (removed)")
+	s.press("b")
+	s.shows("To 2 of 2")
+	s.press("esc", "G", "enter", "r")
+	s.shows("t1 Kept", "Answer m1 from alpha, goes to alpha ")
+	s.press("esc", "m")
+
+	// All that are away at once, with their conversations.
+	_, err := s.agents.Join(t.Context(), store.JoinRequest{Name: "beta", Session: &store.SessionKey{Client: "test", ID: "new"}, Process: store.Process{PID: 4}})
+	s.check(err)
+	s.post("beta", store.SendRequest{To: []string{"alpha"}, Title: "Fresh", Body: "x"})
+	s.press("ctrl+a")
+	s.shows("beta, away", "Conversations that stay readable: 1")
+	s.hides("gamma, ", "alpha, ")
+	s.press("t")
+	s.shows(`t4 "Fresh"`)
+	s.press("y")
+	s.shows("Deleted 1 conversation. Removed beta")
+	s.press("ctrl+a")
+	s.shows("No session is away.")
+	s.press("G", "ctrl+x")
+	s.shows("gamma, live, its session loses the name")
+	s.press("y")
+	s.hides("gamma ")
+	s.press("esc")
+	s.shows("t1 Kept")
+}
+
+// The session is resumed between the question and the answer.
+func TestAMemberThatCameBackIsNotRemoved(t *testing.T) {
+	s := newScreen(t).start()
+	s.press("m", "down", "ctrl+x")
+	s.shows("beta, away")
+	_, err := s.agents.MemberBySession(t.Context(), store.SessionKey{Client: "test", ID: "beta"}, store.Process{PID: 5})
+	s.check(err)
+	s.press("y")
+	s.shows("beta may be live again, nothing was removed")
+	_, err = s.agents.MemberByName(t.Context(), "beta")
+	s.check(err)
+}
+
+// The last conversation in the list has to be readable before it is deleted.
+func TestALongQuestionScrolls(t *testing.T) {
+	s := newScreen(t)
+	for i := range 40 {
+		s.post("beta", store.SendRequest{To: []string{"alpha"}, Title: fmt.Sprintf("Talk number %d", i+1), Body: "x"})
+	}
+	s.start()
+	s.press("m", "down", "ctrl+x", "t")
+	s.shows(`t1 "Talk number 1"`, "up down scroll, y yes, any other key no")
+	s.press("pgdown", "pgdown", "up", "down")
+	s.shows(`t40 "Talk number 40"`)
+	s.press("y")
+	s.same("threads", len(s.threads), 0)
+}
+
 func TestTheHelpFitsTheSmallScreen(t *testing.T) {
 	s := newScreen(t).start()
 	s.press("?")
@@ -689,7 +769,7 @@ func TestEveryStateFitsEverySize(t *testing.T) {
 		s.post("alpha", store.SendRequest{To: []string{"owner"}, Title: fmt.Sprintf("Thread %d", i), Body: "x"})
 	}
 	s.start()
-	states := [][]string{{}, {"enter"}, {"r"}, {"a", "enter", "b", "enter"}, {"esc", "d"}, {"n", "n", "esc", "?"}, {"esc", "n"}, {"tab"}, {"x", "tab"}, {"enter", "y"}}
+	states := [][]string{{}, {"enter"}, {"r"}, {"a", "enter", "b", "enter"}, {"esc", "d"}, {"n", "n", "esc", "?"}, {"esc", "n"}, {"tab"}, {"x", "tab"}, {"enter", "y"}, {"esc", "m"}, {"ctrl+x"}, {"t"}, {"x", "esc"}}
 	for _, keys := range states {
 		s.press(keys...)
 		for _, size := range [][2]int{{80, 24}, {40, 14}, {61, 17}, {109, 30}, {110, 24}, {200, 60}, {39, 24}, {80, 13}, {5, 2}} {

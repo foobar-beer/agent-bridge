@@ -271,6 +271,73 @@ func TestTheOwnerDeletesAThread(t *testing.T) {
 	p.shows("Next plan")
 }
 
+func TestTheOwnerRemovesMembers(t *testing.T) {
+	b := newBox(t)
+	b.member("maybe")
+	b.runAll(0, inClaude("c1", bridge, "join", "retired"))
+	b.runAll(0, inGrok("g1", bridge, "join", "finished"))
+	b.watch(claude, "CLAUDE_CODE_SESSION_ID=c2", "--", bridge, "watch")
+	b.runAll(0, inClaude("c2", bridge, "join", "active"))
+	eventually(t, startup, "the watcher is registered", func() bool { return b.who().member("active").Watcher == "live" })
+	b.send("--as", "retired", "--to", "maybe", "--title", "Old plan", "x")
+	b.send("--as", "maybe", "--to", "finished", "--title", "Waiting", "x")
+
+	remove := func(code int, args ...string) result {
+		t.Helper()
+		return b.run(code, bridge, append([]string{"remove"}, args...)...)
+	}
+	has := func(r result, parts ...string) {
+		t.Helper()
+		for _, p := range parts {
+			if !strings.Contains(r.out+r.errOut, p) {
+				t.Errorf("the output has no %q: %s%s", p, r.out, r.errOut)
+			}
+		}
+	}
+	has(remove(6, "retired", "--as", "maybe", "--yes"), "only the owner can remove a member")
+	has(remove(6, "owner", "--as", "owner", "--yes"), "is the owner and cannot be removed")
+	has(remove(4, "nobody", "--as", "owner"), "no member named")
+	remove(2, "--as", "owner")
+	remove(2, "retired", "--away", "--as", "owner")
+	remove(2, "", "--away=false", "--yes", "--as", "owner")
+	has(remove(0, "maybe", "--as", "owner"), "Nothing was removed yet. Add --yes", "maybe, maybe live, its session loses the name, 1 unread message")
+	has(remove(0, "--away", "--with-threads", "--as", "owner"), "Nothing was removed yet", "finished, away, 1 unread message", "retired, away",
+		`t1 "Old plan" with 1 message, also with maybe`, `t2 "Waiting" with 1 message, also with maybe`)
+	if n := len(b.who().Members); n != 5 {
+		t.Errorf("%d members after asking, want 5", n)
+	}
+	has(remove(0, "retired", "--as", "owner"), "Removed:", "Conversations that stay readable: 1")
+	if out := b.ok("read", "m1", "--as", "maybe"); !strings.Contains(out, "from retired (removed)") {
+		t.Errorf("the kept message: %s", out)
+	}
+	has(remove(0, "--away", "--with-threads", "--yes", "--as", "owner"), "Removed:", "finished", "Deleted for everybody:", "Waiting")
+	has(remove(0, "--away", "--as", "owner"), "No session is away")
+	b.run(4, bridge, "send", "--as", "maybe", "--to", "retired", "--title", "x", "x")
+	out := b.who()
+	if len(out.Members) != 3 || out.member("active").Watcher != "live" || out.member("maybe").Name == "" {
+		t.Errorf("members at the end: %+v", out.Members)
+	}
+
+	p := b.pane(80, 24)
+	p.press("agent-bridge ui", "Enter")
+	p.shows("Old plan")
+	p.press("m")
+	p.shows("You: owner, no watcher")
+	p.press("G", "C-x")
+	p.shows("maybe, maybe live")
+	p.press("Enter")
+	p.shows("Nothing was changed.")
+	p.press("C-x")
+	p.shows("Conversations that stay readable: 1")
+	p.press("t")
+	p.shows(`t1 "Old plan" with 1 message, also with retired (removed)`)
+	p.press("y")
+	p.shows("Deleted 1 conversation. Removed maybe")
+	if out := b.who(); len(out.Members) != 2 {
+		t.Errorf("members after the app: %+v", out.Members)
+	}
+}
+
 // The watchers of an older program run on while a newer one is installed. The test needs the older
 // program: AGENT_BRIDGE_TEST_OLD=/path/to/agent-bridge.
 func TestAnOlderProgramWorksOnTheSameMailbox(t *testing.T) {
@@ -293,6 +360,18 @@ func TestAnOlderProgramWorksOnTheSameMailbox(t *testing.T) {
 	b.run(0, old, "send", "--as", "writer", "--thread", "t1", "from the old program")
 	w.expect(startup, 4)
 	b.run(4, old, "read", "m2", "--as", "reader")
+
+	// A removed member does not disturb it either and its name can be used again.
+	b.run(0, old, "join", "gone", "--client", "script", "--session", "gone")
+	b.run(0, old, "send", "--as", "gone", "--thread", "t1", "last words")
+	w.expect(startup, 5)
+	b.ok("remove", "gone", "--as", "owner", "--yes")
+	b.run(0, old, "send", "--as", "writer", "--thread", "t1", "after that")
+	w.expect(startup, 6)
+	if out := b.run(0, old, "read", "m5", "--as", "reader").out; !strings.Contains(out, "from gone (removed)") {
+		t.Errorf("the old program reads: %s", out)
+	}
+	b.run(0, old, "join", "gone", "--client", "script", "--session", "again")
 	b.run(0, old, "read", "m3", "--as", "reader")
 	b.ok("read", "m4", "--as", "reader")
 }

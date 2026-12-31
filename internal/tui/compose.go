@@ -45,9 +45,12 @@ func (m *model) replyTitle() string {
 	}
 	var others []string
 	for _, name := range c.detail.Participants {
-		if name != m.me.Name {
+		if name != m.me.Name && !store.WasRemoved(name) {
 			others = append(others, name)
 		}
+	}
+	if len(others) == 0 {
+		return s + ", but nobody else is left here"
 	}
 	return s + ", goes to " + strings.Join(others, ", ")
 }
@@ -300,11 +303,7 @@ func (m *model) viewForm(width, height int) ([]string, *tea.Cursor) {
 		if f.to[a.Name] {
 			box = "[x]"
 		}
-		client := a.Client
-		if client == "" {
-			client = "none"
-		}
-		line := m.fit(columns(box, a.Name, client, text.Presence(a.Presence), text.Watcher(a.Watcher)), width)
+		line := m.fit(columns(box, a.Name, text.Client(a.Client), text.Presence(a.Presence), text.Watcher(a.Watcher)), width)
 		if f.field == fieldTo && i == f.at {
 			line = reverse.Render(line)
 		}

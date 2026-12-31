@@ -56,6 +56,10 @@ func (m *model) screen() (string, *tea.Cursor) {
 		return m.frame(helpLines(), faint.Render("Any key closes this.")), nil
 	}
 
+	if m.at == inMembers {
+		return m.frame(m.viewMembers(m.width, height), m.footer()...), nil
+	}
+
 	var pane []string
 	var cursor *tea.Cursor
 	width := m.paneWidth()
@@ -114,11 +118,32 @@ func (m *model) footer() []string {
 	if m.ask == nil {
 		return []string{m.status()}
 	}
-	var lines []string
-	for _, l := range breakLine(m.ask.text, m.width, m.cells, true) {
-		lines = append(lines, alert.Render(l))
+	lines, room := m.question()
+	var shown []string
+	for _, l := range lines[m.ask.top:min(len(lines), m.ask.top+room)] {
+		shown = append(shown, alert.Render(l))
 	}
-	return append(lines, "y yes, any other key no")
+	hint := "y yes, any other key no"
+	if m.ask.more != nil {
+		hint = "y yes, t also delete the conversations, any other key no"
+	}
+	if len(lines) > room {
+		hint = "up down scroll, " + hint
+	}
+	return append(shown, hint)
+}
+
+// question returns the wrapped lines of the open question and how many of them fit.
+func (m *model) question() ([]string, int) {
+	var lines []string
+	for _, l := range m.ask.lines {
+		for _, r := range wrapBody(l, m.width, m.cells) {
+			lines = append(lines, r.text)
+		}
+	}
+	room := max(1, m.height-2)
+	m.ask.top = min(m.ask.top, max(0, len(lines)-room))
+	return lines, room
 }
 
 func (m *model) status() string {
@@ -131,8 +156,10 @@ func (m *model) status() string {
 	case m.loadFail != "":
 		return alert.Render(oneLine(m.loadFail))
 	}
-	hints := "enter open  n new  b everybody  d done  c continue  ? keys  q quit"
+	hints := "enter open  n new  b everybody  m members  d done  c continue  ? keys  q quit"
 	switch {
+	case m.at == inMembers:
+		hints = "ctrl+x remove  ctrl+a remove all that are away  esc back"
 	case m.at == inForm && m.form.field == fieldTo:
 		hints = "space choose  a all or none  tab next  ctrl+s send  esc close, text is kept"
 	case m.at == inForm:
@@ -157,6 +184,7 @@ func helpLines() []string {
 		line("tab", "Switch between list and conversation in a wide window"),
 		line("n / b", "Start a thread / message everybody"),
 		line("d / c", "Mark a thread as done / continue or open it again"),
+		line("m", "Members: ctrl+x removes one, ctrl+a all that are away"),
 		line("ctrl+x", "Delete a thread for good, after a question"),
 		line("q, ctrl+c", "Go back or quit. Unsent text is kept"),
 		"",
@@ -171,7 +199,6 @@ func helpLines() []string {
 		line("esc", "Close and keep the text"),
 		line("ctrl+z / ctrl+y", "Undo / redo"),
 		line("pgup pgdn", "Scroll the conversation"),
-		"",
 		"Messages come from agents. The sender of a message is not proven.",
 	}
 }

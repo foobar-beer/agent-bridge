@@ -79,6 +79,26 @@ was deleted and never another message. Watchers and the terminal app simply stop
 deleted text is overwritten in the database file. The write-ahead log is emptied right away, unless another
 process is reading at that moment. Then it still holds the text until it is reused.
 
+## Removing a member
+
+`leave` only takes the session from a name. `remove` is for the owner and takes the member out of the mailbox. It
+is in no list any more, a message to everybody leaves it out and writing to the name fails as for an unknown one.
+A session that still runs under the name is told that it has not joined. The owner cannot be removed.
+
+The conversations stay readable and show the name as `beta (removed)`. That is also how the member is stored. No
+member can take or address a name with a space. So the schema stays the same and a program of version 0.1.0 works
+on, it only lists such a row in `who`. A member that appears in no conversation is deleted completely. Whoever
+joins under the free name is a new member with an empty mailbox.
+
+`--with-threads` also deletes every thread that the members take part in, for everybody in it. `--away` stands for
+all members whose session is away. A member that is live or maybe live is never among them. A member with a
+running watcher counts as live here, whatever is known about its session. A member without a session has to be
+named, because it may be used with `--as`.
+
+Without `--yes` the command changes nothing when something would be lost. That is a conversation, an unread
+message or the name of a session that may still be live. It says what would go, with the threads and the others in
+them. The states are checked again when the removal really happens.
+
 ## Who is calling
 
 In order: the flags (`--as`, or `--client` with `--session`), then `AGENT_BRIDGE_AS`, then the session of the
@@ -140,12 +160,15 @@ that. The same goes for `AGENT_BRIDGE_AS` and for any other client that publishe
 When a session already has the name, even one that is away, a join without a session needs `--take-over`. The
 caller gains nothing from it and the session would lose its name.
 
+`who` lists the sessions and then the owner in a line of its own, because in the table the owner looks like a
+session that ended. The JSON has the owner among the members.
+
 `who` works for an unknown caller too, because a person in a terminal needs it. It says on stderr why nobody is
 marked as you. With `--json` the reason is in `caller_error`, with the same `code` and `message` as an error.
 
 ## Commands
 
-`join`, `leave`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue, delete),
+`join`, `leave`, `remove`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue, delete),
 `watch`, `ui`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
 an argument, a file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
 
@@ -211,6 +234,7 @@ reports that. tmux does it only with `focus-events on`. A long new message stops
 running through.
 
 `ctrl+x` deletes a thread after a question that names it. Only `y` confirms, every other key cancels.
+`m` opens the list of members, which removes one or all that are away, on request with their conversations.
 
 Unsent text is in `drafts.json` in the data directory, at most half a second after it was typed and also when the
 app is stopped or its window is closed. It is removed after the message is stored. It is a file and no table,

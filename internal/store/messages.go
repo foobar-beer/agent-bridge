@@ -137,7 +137,7 @@ func (s *Store) send(ctx context.Context, tx *sql.Tx, req SendRequest) (SendResu
 
 	// A message that needs the owner reaches the owner, who does not become a participant by that.
 	res.To, err = collect(ctx, tx, func(r *sql.Rows) (name string, err error) { return name, r.Scan(&name) },
-		`SELECT m.name FROM members m WHERE m.id <> ?1 AND
+		`SELECT m.name FROM members m WHERE m.id <> ?1 AND `+present+` AND
 			(m.id IN (SELECT member_id FROM participants WHERE thread_id = ?2) OR (?3 AND m.is_owner)) ORDER BY m.name`,
 		req.From.ID, t.ID, req.NeedsOwner)
 	if err != nil {

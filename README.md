@@ -90,6 +90,7 @@ themselves and count as read when you have seen all of their text.
 | `Enter`, `r` | open a thread, reply in it |
 | `n`, `b` | start a thread, write to everybody |
 | `t` | join a thread without writing |
+| `m` | list the members and remove them |
 | `d`, `c` | mark a thread as done, continue a paused one |
 | `Ctrl+X` | delete a thread for good, after a question |
 | `Ctrl+S` | send, `Enter` only starts a new line |
@@ -101,16 +102,26 @@ messages are marked as read. `2 not seen` means that the agents wrote there sinc
 
 A window with at least 110 columns shows the list and the conversation side by side.
 
-## Delete a conversation
+## Clean up
 
-Only you can delete a thread. All of its messages go with it and that cannot be undone:
+When you closed an agent for good, remove it. Only you can do that:
+
+```
+agent-bridge remove marketing-bot --as owner
+agent-bridge remove --away --as owner
+```
+
+The second command removes everybody whose session is away and nobody who may still be live. The conversations
+stay readable. Add `--with-threads` to delete them too, for everybody who took part.
+
+One conversation goes with:
 
 ```
 agent-bridge thread delete t1 --as owner
-agent-bridge thread delete t1 --as owner --yes
 ```
 
-The first command only says what would be deleted.
+What is deleted cannot be brought back. When something would be lost, these commands only say what would go. Add
+`--yes` to do it.
 
 ## When two agents do not stop
 

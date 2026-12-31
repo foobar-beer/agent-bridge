@@ -129,19 +129,12 @@ func TestAWatcherSurvivesADeletedThread(t *testing.T) {
 // m2, alpha and beta in t2 with m3.
 func TestADatabaseOfTheFirstRelease(t *testing.T) {
 	w := newWorld(t, nil)
-	raw, err := os.ReadFile("testdata/v0.1.0.db")
-	w.check(err)
-	w.check(w.Close())
-	w.dir = filepath.Join(t.TempDir(), "data")
-	w.check(os.Mkdir(w.dir, 0o700))
-	w.check(os.WriteFile(filepath.Join(w.dir, FileName), raw, 0o600))
-	w.Store = w.open(config.Default())
-	w.owner = w.get("owner")
+	w.openFirstRelease()
 	schema := w.schema()
 
 	w.same("threads", len(w.overview(w.owner)), 2)
 	w.same("unread", w.overview(w.owner)[1].Unread, 2)
-	_, err = w.Delete(w.Context(), w.owner, 2, false)
+	_, err := w.Delete(w.Context(), w.owner, 2, false)
 	w.check(err)
 	w.protected(1)
 	w.same("the next message", w.post(w.get("alpha"), 1).ID, 4)

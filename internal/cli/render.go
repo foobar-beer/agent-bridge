@@ -56,43 +56,79 @@ func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func count(n int, what string) string {
-	if n != 1 {
-		what += "s"
-	}
-	return fmt.Sprintf("%d %s", n, what)
-}
-
 func clock(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
 
+// table aligns the columns. An empty cell at the end of a row still takes part, otherwise tabwriter
+// starts a new alignment in the row after it.
 func table(w io.Writer, rows [][]string) {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	var b bytes.Buffer
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	for _, r := range rows {
-		fmt.Fprintln(tw, strings.TrimRight(strings.Join(r, "\t"), "\t"))
+		fmt.Fprintln(tw, strings.Join(r, "\t"))
 	}
 	tw.Flush()
+	for line := range strings.Lines(b.String()) {
+		fmt.Fprintln(w, strings.TrimRight(line, " \n"))
+	}
 }
 
+// printMembers lists the sessions. The owner is a person and gets a line of its own, because in the
+// table it looks like a session that ended.
 func printMembers(w io.Writer, members []store.MemberStatus, me string) {
 	rows := [][]string{{"NAME", "CLIENT", "SESSION", "WATCHER", "UNREAD", "LAST SEEN"}}
+	owner := ""
 	for _, m := range members {
-		name, seen := m.Name, ""
 		if m.Owner {
-			name += " (owner)"
+			owner = text.Owner(m, me)
+			continue
 		}
+		name, seen := m.Name, ""
 		if m.Name == me {
 			name += " (you)"
 		}
 		if m.LastSeen != nil {
 			seen = clock(*m.LastSeen)
 		}
-		client := m.Client
-		if client == "" {
-			client = "none"
-		}
-		rows = append(rows, []string{name, client, text.Presence(m.Presence), text.Watcher(m.Watcher), fmt.Sprint(m.Unread), seen})
+		rows = append(rows, []string{name, text.Client(m.Client), text.Presence(m.Presence), text.Watcher(m.Watcher), fmt.Sprint(m.Unread), seen})
 	}
-	table(w, rows)
+	if len(rows) > 1 {
+		table(w, rows)
+	} else {
+		fmt.Fprintln(w, "No session has joined yet.")
+	}
+	fmt.Fprintf(w, "\n%s\n", owner)
+}
+
+// printRemoval says what a removal takes away or took away.
+func printRemoval(w io.Writer, r store.Removal, withThreads bool) {
+	if len(r.Members) == 0 {
+		fmt.Fprintln(w, "No session is away, nobody was removed.")
+		return
+	}
+	if r.Removed {
+		fmt.Fprintln(w, "Removed:")
+	} else {
+		fmt.Fprintln(w, "Nothing was removed yet. Add --yes to remove:")
+	}
+	gone := map[string]bool{}
+	for _, m := range r.Members {
+		gone[m.Name] = true
+		fmt.Fprintf(w, "  %s\n", text.Leaving(m))
+	}
+	switch {
+	case len(r.Threads) == 0:
+		return
+	case !withThreads:
+		fmt.Fprintf(w, "Conversations that stay readable: %d. --with-threads deletes them too.\n", len(r.Threads))
+		return
+	case r.Removed:
+		fmt.Fprintln(w, "Deleted for everybody:")
+	default:
+		fmt.Fprintln(w, "and to delete these conversations for everybody, which cannot be undone:")
+	}
+	for _, t := range r.Threads {
+		fmt.Fprintf(w, "  %s\n", text.Conversation(t, gone))
+	}
 }
 
 func printInbox(w io.Writer, member string, items []store.InboxItem, all bool) {

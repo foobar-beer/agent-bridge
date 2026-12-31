@@ -34,6 +34,7 @@ const (
 	inList place = iota
 	inChat
 	inForm
+	inMembers
 )
 
 // model is the state of the app. Bubble Tea calls Update and View from one goroutine. Everything that
@@ -71,6 +72,7 @@ type model struct {
 	chat   chat
 	reply  *reply
 	form   *form
+	roster roster
 	help   bool
 	ask    *question
 
@@ -88,10 +90,12 @@ type model struct {
 	fatal    error
 }
 
-// question is something the owner confirms with y.
+// question is something the owner confirms with y. more is a larger version of it, behind t.
 type question struct {
-	text string
-	yes  tea.Cmd
+	lines []string
+	top   int
+	yes   tea.Cmd
+	more  *question
 }
 
 func newModel(ctx context.Context, opt Options, drafts map[string]store.Draft) *model {
@@ -231,6 +235,11 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 		for _, v := range msg.members {
 			m.presence[v.Name] = v.Presence
 		}
+		if m.at == inMembers {
+			m.membersKey("") // the cursor finds its line again
+		}
+	case removalMsg:
+		m.onRemoval(msg)
 	case doneMsg:
 		m.writes--
 		if msg.err != nil {
@@ -308,11 +317,7 @@ func (m *model) vanished() {
 	}
 	m.warn("t%d was deleted.", m.chat.id)
 	m.chat = chat{}
-	if m.at == inChat {
-		m.at = inList
-	} else if m.form != nil {
-		m.form.back = inList
-	}
+	m.leaveChat()
 }
 
 // quit ends the app after the changes that are still running. A message that is being sent would
@@ -334,13 +339,7 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	m.notice, m.failed = "", false
 	if m.ask != nil {
-		yes := m.ask.yes
-		m.ask = nil
-		if key == "y" {
-			return m.start(yes)
-		}
-		m.say("Nothing was changed.")
-		return nil
+		return m.answer(key)
 	}
 	if key == "f1" || key == "?" && !m.writing() {
 		m.help = true
@@ -349,12 +348,35 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case m.at == inForm:
 		return m.formKey(msg)
+	case m.at == inMembers:
+		return m.membersKey(key)
 	case m.at == inChat && m.reply != nil:
 		return m.replyKey(msg)
 	case m.at == inChat:
 		return m.chatKey(key)
 	}
 	return m.listKey(key)
+}
+
+// answer handles a key while a question is open. Only y confirms. A question that does not fit on the
+// screen scrolls and every other key cancels.
+func (m *model) answer(key string) tea.Cmd {
+	q := m.ask
+	lines, room := m.question()
+	scroll := map[string]int{"up": -1, "k": -1, "down": 1, "j": 1, "pgup": -room, "pgdown": room}[key]
+	switch {
+	case key == "y":
+		m.ask = nil
+		return m.start(q.yes)
+	case key == "t" && q.more != nil:
+		m.ask = q.more
+	case scroll != 0 && len(lines) > room:
+		q.top = min(max(0, q.top+scroll), len(lines)-room)
+	default:
+		m.ask = nil
+		m.say("Nothing was changed.")
+	}
+	return nil
 }
 
 // writing says that keys are text.
@@ -384,6 +406,8 @@ func (m *model) common(key string, id int64) tea.Cmd {
 		return m.openForm(newThread)
 	case "b":
 		return m.openForm(toEverybody)
+	case "m":
+		return m.openMembers()
 	case "tab":
 		if m.wide() && m.chat.id != 0 {
 			if m.at == inList {
@@ -423,7 +447,7 @@ func (m *model) askState(t store.ThreadStatus, done bool) tea.Cmd {
 	case !done && t.State == store.ThreadOpen:
 		m.say("t%d is open already.", t.ID)
 	case done:
-		m.ask = &question{fmt.Sprintf("Mark t%d as done? Nobody but you can write in it then.", t.ID), m.change(func() doneMsg {
+		m.ask = &question{lines: []string{fmt.Sprintf("Mark t%d as done? Nobody but you can write in it then.", t.ID)}, yes: m.change(func() doneMsg {
 			return doneMsg{notice: fmt.Sprintf("t%d is done. c opens it again.", t.ID), err: m.store.Finish(m.ctx, m.me, t.ID)}
 		})}
 	default:
@@ -431,7 +455,7 @@ func (m *model) askState(t store.ThreadStatus, done bool) tea.Cmd {
 		if t.State == store.ThreadDone {
 			what = fmt.Sprintf("Open t%d again?", t.ID)
 		}
-		m.ask = &question{what, m.change(func() doneMsg {
+		m.ask = &question{lines: []string{what}, yes: m.change(func() doneMsg {
 			return doneMsg{notice: fmt.Sprintf("t%d is open.", t.ID), err: m.store.Continue(m.ctx, m.me, t.ID)}
 		})}
 	}
@@ -439,25 +463,38 @@ func (m *model) askState(t store.ThreadStatus, done bool) tea.Cmd {
 }
 
 func (m *model) askDelete(t store.ThreadStatus) {
-	messages := fmt.Sprintf("%d messages", t.MessageCount)
-	if t.MessageCount == 1 {
-		messages = "1 message"
-	}
-	m.ask = &question{fmt.Sprintf("Delete t%d %q with %s for everybody? This cannot be undone.", t.ID, text.Clean(t.Title), messages), m.change(func() doneMsg {
+	what := fmt.Sprintf("Delete t%d %q with %s for everybody? This cannot be undone.", t.ID, text.Clean(t.Title), text.Count(t.MessageCount, "message"))
+	m.ask = &question{lines: []string{what}, yes: m.change(func() doneMsg {
 		if _, err := m.store.Delete(m.ctx, m.me, t.ID, false); err != nil {
 			return doneMsg{err: err}
 		}
 		return doneMsg{notice: fmt.Sprintf("t%d is deleted.", t.ID), after: func(m *model) tea.Cmd {
-			m.keep(replyDraft(t.ID), store.Draft{})
-			if m.chat.id == t.ID {
-				m.chat, m.reply = chat{}, nil
-				if m.at == inChat {
-					m.at = inList
-				}
-			}
+			m.forget(t.ID)
 			return nil
 		}}
 	})}
+}
+
+// forget drops what the app holds of a thread that the owner deleted here.
+func (m *model) forget(id int64) {
+	m.keep(replyDraft(id), store.Draft{})
+	if m.chat.id == id {
+		m.chat, m.reply = chat{}, nil
+		m.leaveChat()
+	}
+}
+
+// leaveChat makes sure that nothing leads back to a conversation that is gone.
+func (m *model) leaveChat() {
+	if m.at == inChat {
+		m.at = inList
+	}
+	if m.form != nil && m.form.back == inChat {
+		m.form.back = inList
+	}
+	if m.roster.back == inChat {
+		m.roster.back = inList
+	}
 }
 
 // send stores a message. The draft is removed only after that, so a failure keeps the text.

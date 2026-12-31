@@ -214,7 +214,7 @@ func TestWhoSaysThatTheCallerIsNotKnown(t *testing.T) {
 	} {
 		s := terminal{t: t, home: home, parent: c.parent, env: c.env}
 		code, out, errOut := s.run("who")
-		if code != 0 || !strings.Contains(out, "owner (owner)") || !strings.Contains(errOut, c.text) {
+		if code != 0 || !strings.Contains(out, "\nOwner: owner, no watcher\n") || !strings.Contains(errOut, c.text) {
 			t.Errorf("%s: exit code %d, output %q, error %q", c.name, code, out, errOut)
 		}
 		code, out, _ = s.run("who", "--json")

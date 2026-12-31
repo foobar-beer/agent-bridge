@@ -48,6 +48,20 @@ error names the command to use.`,
 		},
 		{name: "leave", usage: "leave", summary: "Release the name of this session", caller: true, setup: leave,
 			details: "The mailbox stays. The next session that joins under the name finds its messages."},
+		{
+			name:    "remove",
+			usage:   "remove NAME [--with-threads] [--yes] | remove --away [--with-threads] [--yes]",
+			summary: "Remove members that are not needed any more",
+			details: `
+Only the owner can do that. A removed member is in no list and gets no messages. Its conversations
+stay readable. A session that joins under the name later starts with an empty mailbox. --away
+removes every member whose session is away and never one that is live or maybe live.
+--with-threads also deletes every conversation the members take part in, for everybody.
+
+Without --yes the command only says what would go when something would be lost: conversations,
+unread messages or the name of a session that may still be live.`,
+			caller: true, setup: remove,
+		},
 		{name: "who", usage: "who", summary: "List the members and whether they can be woken", caller: true, setup: who},
 		{
 			name:    "send",
@@ -160,7 +174,7 @@ func join(fs *flag.FlagSet) runner {
 			fmt.Fprintf(c.Stdout, "Note: %s is set to %s and goes before the session.\n", app.Env("AS"), text.Clean(env))
 		}
 		if res.Unread > 0 {
-			fmt.Fprintf(c.Stdout, "%s waiting, see: %s inbox\n", count(res.Unread, "unread message"), app.Name)
+			fmt.Fprintf(c.Stdout, "%s waiting, see: %s inbox\n", text.Count(res.Unread, "unread message"), app.Name)
 		}
 		return nil
 	}
@@ -223,6 +237,41 @@ func leave(*flag.FlagSet) runner {
 			return writeJSON(c.Stdout, map[string]string{"left": m.Name})
 		}
 		fmt.Fprintf(c.Stdout, "%s has no session now. Its mailbox stays.\n", m.Name)
+		return nil
+	}
+}
+
+func remove(fs *flag.FlagSet) runner {
+	away := fs.Bool("away", false, "remove every member whose session is away")
+	withThreads := fs.Bool("with-threads", false, "also delete every conversation they take part in")
+	yes := fs.Bool("yes", false, "really remove, which cannot be undone")
+	return func(ctx context.Context, c *call, args []string) error {
+		req := store.RemoveRequest{WithThreads: *withThreads, Confirmed: *yes}
+		switch {
+		case *away && len(args) > 0:
+			return usagef("use either a name or --away")
+		case !*away && len(args) != 1:
+			return usagef("remove needs one name or --away")
+		case !*away:
+			if req.Name = args[0]; req.Name == "" {
+				return usagef("remove needs one name or --away")
+			}
+		}
+		m, err := c.member(ctx)
+		if err != nil {
+			return err
+		}
+		res, err := c.store.Remove(ctx, m, req)
+		if err != nil {
+			return err
+		}
+		if c.json {
+			return writeJSON(c.Stdout, struct {
+				store.Removal
+				WithThreads bool `json:"with_threads"`
+			}{res, *withThreads})
+		}
+		printRemoval(c.Stdout, res, *withThreads)
 		return nil
 	}
 }
@@ -450,7 +499,7 @@ func ack(*flag.FlagSet) runner {
 		if c.json {
 			return writeJSON(c.Stdout, map[string]any{"acknowledged": ids})
 		}
-		fmt.Fprintf(c.Stdout, "Acknowledged %s.\n", count(len(ids), "message"))
+		fmt.Fprintf(c.Stdout, "Acknowledged %s.\n", text.Count(len(ids), "message"))
 		return nil
 	}
 }
@@ -546,7 +595,7 @@ func (c *call) deleteThread(ctx context.Context, m store.Member, id int64, yes b
 	if c.json {
 		return writeJSON(c.Stdout, map[string]any{"id": id, "title": t.Title, "message_count": t.MessageCount, "deleted": yes})
 	}
-	what := fmt.Sprintf("t%d %q with %s", id, text.Clean(t.Title), count(t.MessageCount, "message"))
+	what := fmt.Sprintf("t%d %q with %s", id, text.Clean(t.Title), text.Count(t.MessageCount, "message"))
 	if yes {
 		fmt.Fprintf(c.Stdout, "Deleted %s.\n", what)
 	} else {

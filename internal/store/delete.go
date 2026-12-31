@@ -24,40 +24,51 @@ func (s *Store) Delete(ctx context.Context, m Member, id int64, dry bool) (Threa
 		if dry {
 			return nil
 		}
-		const name = "messages_never_go"
-		var trigger string
-		if err := tx.QueryRowContext(ctx, "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", name).Scan(&trigger); err != nil {
-			return fmt.Errorf("find the protection of the messages: %w", err)
+		return deleteThreads(ctx, tx, []Thread{t})
+	})
+	if err == nil && !dry {
+		s.emptyLog(ctx)
+	}
+	return t, err
+}
+
+func deleteThreads(ctx context.Context, tx *sql.Tx, threads []Thread) error {
+	const name = "messages_never_go"
+	var trigger string
+	if err := tx.QueryRowContext(ctx, "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", name).Scan(&trigger); err != nil {
+		return fmt.Errorf("find the protection of the messages: %w", err)
+	}
+	// SQLite looks for an answer to every deleted message. Without the index each look reads all
+	// messages. It exists only inside this transaction too.
+	for _, q := range []string{"DROP TRIGGER " + name, "CREATE INDEX messages_answers ON messages (reply_to)"} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
 		}
-		// SQLite looks for an answer to every deleted message. Without the index each look reads all
-		// messages. It exists only inside this transaction too.
-		for _, q := range []string{"DROP TRIGGER " + name, "CREATE INDEX messages_answers ON messages (reply_to)"} {
-			if _, err := tx.ExecContext(ctx, q); err != nil {
-				return err
-			}
-		}
+	}
+	for _, t := range threads {
 		for _, q := range []string{
 			"DELETE FROM deliveries WHERE message_id IN (SELECT id FROM messages WHERE thread_id = ?)",
 			"DELETE FROM messages WHERE thread_id = ?",
 			"DELETE FROM participants WHERE thread_id = ?",
 			"DELETE FROM threads WHERE id = ?",
 		} {
-			if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			if _, err := tx.ExecContext(ctx, q, t.ID); err != nil {
 				return err
 			}
 		}
-		for _, q := range []string{"DROP INDEX messages_answers", trigger} {
-			if _, err := tx.ExecContext(ctx, q); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err == nil && !dry {
-		// The write-ahead log still holds the old text. Emptying it can wait when others are reading.
-		_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 	}
-	return t, err
+	for _, q := range []string{"DROP INDEX messages_answers", trigger} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// emptyLog removes deleted text from the write-ahead log too. When others are reading it stays there
+// until the log is used again, which is no reason to fail.
+func (s *Store) emptyLog(ctx context.Context) {
+	_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 }
 
 // missing explains why there is no message or thread with this number. The numbers are never used
