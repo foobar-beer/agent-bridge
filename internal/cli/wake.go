@@ -414,7 +414,7 @@ func (c *call) testPing(ctx context.Context, owner store.Member, name string) er
 		fmt.Fprintf(c.Stdout, "The command for %s ran and reported no error. This was a real wake-up, look there whether it woke up.\n", name)
 		return nil
 	}
-	fmt.Fprintf(c.Stdout, "%s was pinged and the service answered %s. This was a real wake-up, look there whether it woke up and what it cost.\n", name, res.Detail)
+	fmt.Fprintf(c.Stdout, "%s was pinged and the service answered %s. This was a real wake-up without a message, so an agent with an empty inbox may stay quiet. To see whether it wakes up, send it one:\n  %s send --as %s --to %s --title \"Ping test\" \"Please reply with: awake\"\n", name, res.Detail, app.Name, owner.Name, name)
 	return nil
 }
 
