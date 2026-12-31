@@ -1,0 +1,79 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+)
+
+// Delete removes a thread with its messages and their delivery state for good. Only the owner can do
+// that. With dry it checks everything and removes nothing. It returns the thread as it was.
+//
+// A trigger protects every message from deletion. It is taken away and put back inside the same
+// transaction, so no other process ever sees a database without it. The format of the database stays
+// the same that way and older programs that still run keep working with it.
+func (s *Store) Delete(ctx context.Context, m Member, id int64, dry bool) (Thread, error) {
+	var t Thread
+	err := s.write(ctx, func(tx *sql.Tx) (err error) {
+		if t, err = threadByID(ctx, tx, id); err != nil {
+			return err
+		}
+		if !m.Owner {
+			return fail(KindRefused, "only the owner can delete thread t%d", id)
+		}
+		if dry {
+			return nil
+		}
+		const name = "messages_never_go"
+		var trigger string
+		if err := tx.QueryRowContext(ctx, "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", name).Scan(&trigger); err != nil {
+			return fmt.Errorf("find the protection of the messages: %w", err)
+		}
+		// SQLite looks for an answer to every deleted message. Without the index each look reads all
+		// messages. It exists only inside this transaction too.
+		for _, q := range []string{"DROP TRIGGER " + name, "CREATE INDEX messages_answers ON messages (reply_to)"} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		for _, q := range []string{
+			"DELETE FROM deliveries WHERE message_id IN (SELECT id FROM messages WHERE thread_id = ?)",
+			"DELETE FROM messages WHERE thread_id = ?",
+			"DELETE FROM participants WHERE thread_id = ?",
+			"DELETE FROM threads WHERE id = ?",
+		} {
+			if _, err := tx.ExecContext(ctx, q, id); err != nil {
+				return err
+			}
+		}
+		for _, q := range []string{"DROP INDEX messages_answers", trigger} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil && !dry {
+		// The write-ahead log still holds the old text. Emptying it can wait when others are reading.
+		_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	}
+	return t, err
+}
+
+// missing explains why there is no message or thread with this number. The numbers are never used
+// again, so one that was given out before belongs to something that was deleted.
+func missing(ctx context.Context, q querier, table string, id int64) error {
+	what, name := "message", fmt.Sprintf("m%d", id)
+	if table == "threads" {
+		what, name = "thread", fmt.Sprintf("t%d", id)
+	}
+	var last int64
+	err := q.QueryRowContext(ctx, "SELECT coalesce(max(seq), 0) FROM sqlite_sequence WHERE name = ?", table).Scan(&last)
+	if err != nil {
+		return err
+	}
+	if id > 0 && id <= last {
+		return fail(KindNotFound, "%s %s was deleted by the owner", what, name)
+	}
+	return fail(KindNotFound, "there is no %s %s", what, name)
+}

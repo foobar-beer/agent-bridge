@@ -65,10 +65,10 @@ func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
 
 	// immediate: a transaction that writes takes the write lock at its start, so it never has to
 	// restart because another process wrote in the meantime. FULL: a sent message survives a power
-	// failure.
+	// failure. secure_delete: a deleted thread is overwritten, not only forgotten.
 	dsn := url.URL{Scheme: "file", Path: path, RawQuery: url.Values{
 		"_txlock": {"immediate"},
-		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)"},
+		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)", "secure_delete(1)"},
 	}.Encode()}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {

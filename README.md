@@ -91,6 +91,7 @@ themselves and count as read when you have seen all of their text.
 | `n`, `b` | start a thread, write to everybody |
 | `t` | join a thread without writing |
 | `d`, `c` | mark a thread as done, continue a paused one |
+| `Ctrl+X` | delete a thread for good, after a question |
 | `Ctrl+S` | send, `Enter` only starts a new line |
 | `Esc` | go back, unsent text is kept |
 | `?` | show all keys |
@@ -99,6 +100,17 @@ Threads between your agents are in the list too. You can follow one live without
 messages are marked as read. `2 not seen` means that the agents wrote there since you looked.
 
 A window with at least 110 columns shows the list and the conversation side by side.
+
+## Delete a conversation
+
+Only you can delete a thread. All of its messages go with it and that cannot be undone:
+
+```
+agent-bridge thread delete t1 --as owner
+agent-bridge thread delete t1 --as owner --yes
+```
+
+The first command only says what would be deleted.
 
 ## When two agents do not stop
 

@@ -65,12 +65,13 @@ to every participant of the thread. With --thread, --to adds participants.`,
 		{name: "ack", usage: "ack MESSAGE...", summary: "Tell the sender that you took care of a message", caller: true, setup: ack},
 		{
 			name:    "thread",
-			usage:   "thread [list [--all]] | thread show THREAD | thread done THREAD | thread continue THREAD",
-			summary: "List, show, close or continue threads",
+			usage:   "thread [list [--all]] | thread show THREAD | thread done THREAD | thread continue THREAD | thread delete THREAD --yes",
+			summary: "List, show, close, continue or delete threads",
 			details: `
 list shows the threads you take part in, the owner sees all of them. show prints a whole thread
 and marks nothing as read. done closes a thread. continue is for the owner: it opens a paused or
-finished thread again.`,
+finished thread again. delete is for the owner too: it removes a thread with all of its messages for
+good. Without --yes it only says what it would remove.`,
 			caller: true, setup: thread,
 		},
 		{
@@ -86,8 +87,8 @@ owner's watcher also prints a line when a thread is paused.`,
 		{name: "ui", usage: "ui", summary: "Open the terminal app of the owner", setup: ui,
 			details: `
 The app shows every thread live. The owner reads and answers there, starts threads, joins them,
-marks them as done and continues paused ones. It always acts as the owner from config.json, so it
-does not start inside an AI session. The key ? shows the keys.`},
+marks them as done, continues paused ones and deletes them. It always acts as the owner from
+config.json, so it does not start inside an AI session. The key ? shows the keys.`},
 		{name: "export", usage: "export [THREAD...]", summary: "Print threads as Markdown", setup: export,
 			details: "Without an argument it exports every thread. It marks nothing as read."},
 		{name: "version", usage: "version", summary: "Print the version", setup: version},
@@ -456,18 +457,22 @@ func ack(*flag.FlagSet) runner {
 
 func thread(fs *flag.FlagSet) runner {
 	all := fs.Bool("all", false, "list every thread")
+	yes := fs.Bool("yes", false, "really delete the thread, which cannot be undone")
 	return func(ctx context.Context, c *call, args []string) error {
 		if len(args) == 0 {
 			args = []string{"list"}
 		}
 		action, args := args[0], args[1:]
+		if *yes && action != "delete" {
+			return usagef("--yes belongs to thread delete")
+		}
 		if action == "list" {
 			if err := noArgs(args); err != nil {
 				return err
 			}
 			return c.listThreads(ctx, *all)
 		}
-		if !slices.Contains([]string{"show", "done", "continue"}, action) {
+		if !slices.Contains([]string{"show", "done", "continue", "delete"}, action) {
 			return usagef("thread has no action %q", action)
 		}
 		if *all {
@@ -513,6 +518,9 @@ func thread(fs *flag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
+		if action == "delete" {
+			return c.deleteThread(ctx, m, id, *yes)
+		}
 		state := store.ThreadOpen
 		if action == "done" {
 			state, err = store.ThreadDone, c.store.Finish(ctx, m, id)
@@ -528,6 +536,23 @@ func thread(fs *flag.FlagSet) runner {
 		fmt.Fprintf(c.Stdout, "Thread t%d is %s.\n", id, state)
 		return nil
 	}
+}
+
+func (c *call) deleteThread(ctx context.Context, m store.Member, id int64, yes bool) error {
+	t, err := c.store.Delete(ctx, m, id, !yes)
+	if err != nil {
+		return err
+	}
+	if c.json {
+		return writeJSON(c.Stdout, map[string]any{"id": id, "title": t.Title, "message_count": t.MessageCount, "deleted": yes})
+	}
+	what := fmt.Sprintf("t%d %q with %s", id, text.Clean(t.Title), count(t.MessageCount, "message"))
+	if yes {
+		fmt.Fprintf(c.Stdout, "Deleted %s.\n", what)
+	} else {
+		fmt.Fprintf(c.Stdout, "Nothing was deleted. This removes %s for everybody and cannot be undone. Add --yes to do it.\n", what)
+	}
+	return nil
 }
 
 // continueCommand is what the owner runs to continue a thread, from any shell.

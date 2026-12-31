@@ -226,7 +226,7 @@ func (m *model) draw(c *chat) {
 // after the owner scrolled through it, a jump over it does not count.
 func (m *model) markShown() tea.Cmd {
 	c := &m.chat
-	if c.id == 0 || !c.loaded || m.blurred || m.help || m.tooSmall() || !m.chatVisible() {
+	if c.id == 0 || !c.loaded || m.blurred || m.help || m.ask != nil || m.tooSmall() || !m.chatVisible() {
 		return nil
 	}
 	var ids []int64
@@ -251,6 +251,9 @@ func (m *model) markShown() tea.Cmd {
 	}
 	return m.start(m.change(func() doneMsg {
 		_, err := m.store.Read(m.ctx, m.me, ids)
+		if isGone(err) {
+			err = nil // deleted meanwhile, the next load notices it
+		}
 		return doneMsg{err: err, after: func(*model) tea.Cmd {
 			if err != nil {
 				for _, id := range ids {

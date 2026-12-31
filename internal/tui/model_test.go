@@ -599,6 +599,87 @@ func TestDoneAndContinueAskFirst(t *testing.T) {
 	s.same("state after a reply", s.thread(1).State, store.ThreadOpen)
 }
 
+func TestDeleteAThread(t *testing.T) {
+	s := newScreen(t)
+	s.post("alpha", store.SendRequest{To: []string{"beta"}, Title: "Between agents", Body: "x"})
+	s.post("alpha", store.SendRequest{To: []string{"owner"}, Title: "Paused one", Body: "x"})
+	for range 19 {
+		s.post("beta", store.SendRequest{ThreadID: 2, Body: "x"})
+	}
+	s.post("alpha", store.SendRequest{To: []string{"owner"}, Title: "Done one", Body: "x"})
+	s.check(s.agents.Finish(t.Context(), s.member("alpha"), 3))
+	s.start()
+	s.press("G")
+	s.same("the cursor is on", s.cursor, 1)
+	for _, key := range []string{"enter", "esc", "n", "D", "ctrl+x"} {
+		s.press("ctrl+x")
+		s.shows(`Delete t1 "Between agents" with 1 message for everybody? This cannot be undone.`, "y yes, any other key no")
+		s.press(key)
+		s.shows("Nothing was changed.")
+	}
+	s.press("ctrl+x", "y")
+	s.shows("t1 is deleted.")
+	s.hides("Between agents")
+
+	// An open thread closes and its unsent text goes with it.
+	s.press("g", "enter", "r")
+	s.write("unsent")
+	s.press("ctrl+x", "esc")
+	s.same("ctrl+x while writing", s.ask == nil, true)
+	s.press("ctrl+x")
+	s.shows(`Delete t2 "Paused one" with 20 messages`)
+	s.press("y")
+	s.shows("Threads", "Done one", "t2 is deleted.")
+	s.check(s.saveDrafts())
+	drafts, err := s.agents.Drafts()
+	s.check(err)
+	s.same("drafts", len(drafts), 0)
+	s.press("ctrl+x", "y")
+	s.shows("There are no threads yet")
+	s.press("ctrl+x")
+	s.same("a question without a thread", s.ask == nil, true)
+}
+
+func TestAThreadIsDeletedElsewhere(t *testing.T) {
+	s := newScreen(t)
+	for i := range 4 {
+		s.post("alpha", store.SendRequest{To: []string{"owner"}, Title: fmt.Sprintf("Talk %d", i+1), Body: "x"})
+	}
+	remove := func(id int64) {
+		t.Helper()
+		_, err := s.agents.Delete(t.Context(), s.member("owner"), id, false)
+		s.check(err)
+	}
+	s.start()
+	s.press("down")
+	s.same("the cursor is on", s.cursor, 3)
+	remove(3)
+	s.clock()
+	s.same("the cursor moves to the next one", s.cursor, 2)
+	s.press("enter")
+	remove(2)
+	s.clock()
+	s.shows("Threads", "Talk 1", "t2 was deleted.")
+	s.same("the open thread", s.chat.id, 0)
+
+	// Text that is being written stays where it can be copied.
+	s.press("G", "enter", "r")
+	s.write("a long thought")
+	remove(1)
+	s.clock()
+	s.shows("a long thought", "t1 was deleted. Copy your text")
+	s.press("ctrl+s")
+	s.shows("a long thought", "t1 was deleted. Copy your text")
+	s.press("esc")
+	s.shows("Threads", "Talk 4", "t1 was deleted.")
+}
+
+func TestTheHelpFitsTheSmallScreen(t *testing.T) {
+	s := newScreen(t).start()
+	s.press("?")
+	s.shows("Delete a thread for good", "Undo / redo", "is not proven.", "Any key closes this.")
+}
+
 // Every line has to fit and the cursor has to be on the screen, whatever the size and the state.
 func TestEveryStateFitsEverySize(t *testing.T) {
 	s := newScreen(t)

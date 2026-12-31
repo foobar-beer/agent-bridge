@@ -85,7 +85,7 @@ func (s *Store) send(ctx context.Context, tx *sql.Tx, req SendRequest) (SendResu
 		var threadID int64
 		err := tx.QueryRowContext(ctx, "SELECT thread_id FROM messages WHERE id = ?", req.ReplyTo).Scan(&threadID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return none, noMessage(req.ReplyTo)
+			return none, missing(ctx, tx, "messages", req.ReplyTo)
 		}
 		if err != nil {
 			return none, err
@@ -230,7 +230,7 @@ func (s *Store) Read(ctx context.Context, m Member, ids []int64) ([]Message, err
 				return err
 			}
 			if len(found) == 0 {
-				return noMessage(id)
+				return missing(ctx, tx, "messages", id)
 			}
 			list = append(list, found...)
 		}
@@ -252,14 +252,19 @@ func (s *Store) Ack(ctx context.Context, m Member, ids []int64) error {
 			if n, err := res.RowsAffected(); err != nil {
 				return err
 			} else if n == 0 {
+				var exists bool
+				if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM messages WHERE id = ?)", id).Scan(&exists); err != nil {
+					return err
+				}
+				if !exists {
+					return missing(ctx, tx, "messages", id)
+				}
 				return fail(KindNotFound, "no message m%d was sent to %s", id, m.Name)
 			}
 		}
 		return nil
 	})
 }
-
-func noMessage(id int64) error { return fail(KindNotFound, "there is no message m%d", id) }
 
 // messages loads messages with their deliveries. where is a condition on the message m.
 func messages(ctx context.Context, q querier, where string, arg any) ([]Message, error) {

@@ -53,7 +53,7 @@ func (m *model) screen() (string, *tea.Cursor) {
 	}
 	height := m.height - 1
 	if m.help {
-		return m.frame(helpLines(), height, faint.Render("Any key closes this.")), nil
+		return m.frame(helpLines(), faint.Render("Any key closes this.")), nil
 	}
 
 	var pane []string
@@ -77,7 +77,7 @@ func (m *model) screen() (string, *tea.Cursor) {
 	if m.ask != nil || m.sending {
 		cursor = nil
 	}
-	return m.frame(pane, height, m.footer()), cursor
+	return m.frame(pane, m.footer()...), cursor
 }
 
 // beside joins the list and the other pane.
@@ -96,23 +96,34 @@ func (m *model) beside(left, right []string, height int) []string {
 	return lines
 }
 
-// frame puts the footer into the last line of the screen.
-func (m *model) frame(lines []string, height int, footer string) string {
+// frame puts the footer into the last lines of the screen.
+func (m *model) frame(lines []string, footer ...string) string {
+	height := m.height - len(footer)
 	for len(lines) < height {
 		lines = append(lines, "")
 	}
-	lines = append(lines[:height:height], footer)
+	lines = append(lines[:height:height], footer...)
 	for i := range lines {
 		lines[i] = m.cut(lines[i], m.width)
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (m *model) footer() string {
+// footer is one line, only a question takes as many as it needs.
+func (m *model) footer() []string {
+	if m.ask == nil {
+		return []string{m.status()}
+	}
+	var lines []string
+	for _, l := range breakLine(m.ask.text, m.width, m.cells, true) {
+		lines = append(lines, alert.Render(l))
+	}
+	return append(lines, "y yes, any other key no")
+}
+
+func (m *model) status() string {
 	oneLine := func(s string) string { return strings.Join(strings.Fields(text.Clean(s)), " ") }
 	switch {
-	case m.ask != nil:
-		return alert.Render(m.ask.text) + "  y yes  any other key no"
 	case m.notice != "" && m.failed:
 		return alert.Render(oneLine(m.notice))
 	case m.notice != "":
@@ -146,6 +157,7 @@ func helpLines() []string {
 		line("tab", "Switch between list and conversation in a wide window"),
 		line("n / b", "Start a thread / message everybody"),
 		line("d / c", "Mark a thread as done / continue or open it again"),
+		line("ctrl+x", "Delete a thread for good, after a question"),
 		line("q, ctrl+c", "Go back or quit. Unsent text is kept"),
 		"",
 		bold.Render("In a conversation"),
@@ -158,7 +170,7 @@ func helpLines() []string {
 		line("ctrl+s, ctrl+enter", "Send. Enter starts a new line"),
 		line("esc", "Close and keep the text"),
 		line("ctrl+z / ctrl+y", "Undo / redo"),
-		line("pgup pgdn", "Scroll the conversation above"),
+		line("pgup pgdn", "Scroll the conversation"),
 		"",
 		"Messages come from agents. The sender of a message is not proven.",
 	}

@@ -61,9 +61,23 @@ member, old messages included.
 - **Message**: a sender, a thread, an optional message it answers, a Markdown body of at most 1 MiB and an
   optional needs-owner flag. A message with the flag is delivered to the owner too. That alone does not make
   the owner a participant. Messages are never edited or deleted, which the database enforces with triggers,
-  so a correction is a new message.
+  so a correction is a new message. Only a whole thread can go, see below.
 - **Delivery**: per recipient, with separate notified, read and acknowledged times. A notice is not a
   read. A message that was announced but never read is announced again when a watcher restarts.
+
+## Deleting a thread
+
+The owner can delete a thread with its messages and their delivery state, in any state of the thread and also
+without taking part. Nobody else can. It cannot be undone. A single message can still not be deleted.
+
+The trigger that protects the messages is taken away and put back in the transaction that deletes the thread. No
+other process ever sees the database without it. The schema and its version stay the same, so a watcher of an
+older program that still runs is not ended and keeps working.
+
+The numbers of threads and messages are never used again. An agent that still knows `m7` gets the error that it
+was deleted and never another message. Watchers and the terminal app simply stop showing the thread. The
+deleted text is overwritten in the database file. The write-ahead log is emptied right away, unless another
+process is reading at that moment. Then it still holds the text until it is reused.
 
 ## Who is calling
 
@@ -131,13 +145,14 @@ marked as you. With `--json` the reason is in `caller_error`, with the same `cod
 
 ## Commands
 
-`join`, `leave`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue),
+`join`, `leave`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue, delete),
 `watch`, `ui`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
 an argument, a file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
 
 `inbox` lists messages without marking them, while `read` marks them as read. `thread show` and `export`
 print whole threads and mark nothing. `ack` includes having read the message. When one id in a command is
-wrong the whole command does nothing.
+wrong the whole command does nothing. `thread delete` needs `--yes`. Without it the command says what it would
+delete and changes nothing.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -194,6 +209,8 @@ A message counts as read when every line of it was on the screen, in order from 
 end reads only what is visible there. Nothing counts while the window has no focus, as far as the terminal
 reports that. tmux does it only with `focus-events on`. A long new message stops at its first line instead of
 running through.
+
+`ctrl+x` deletes a thread after a question that names it. Only `y` confirms, every other key cancels.
 
 Unsent text is in `drafts.json` in the data directory, at most half a second after it was typed and also when the
 app is stopped or its window is closed. It is removed after the message is stored. It is a file and no table,

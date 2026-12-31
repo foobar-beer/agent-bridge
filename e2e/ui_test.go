@@ -226,6 +226,77 @@ func TestTheOwnerFollowsAgentsThatTalkToEachOther(t *testing.T) {
 	}
 }
 
+func TestTheOwnerDeletesAThread(t *testing.T) {
+	b := newBox(t)
+	b.member("writer", "reader")
+	b.send("--as", "writer", "--to", "reader", "--title", "Old plan", "x")
+	b.send("--as", "writer", "--to", "reader", "--title", "New plan", "x")
+	b.send("--as", "writer", "--thread", "t2", "y")
+	w := b.watch(bridge, "watch", "--as", "reader")
+	w.expect(startup, 1, 2, 3)
+
+	if r := b.run(6, bridge, "thread", "delete", "t1", "--as", "writer", "--yes"); !strings.Contains(r.errOut, "only the owner can delete thread t1") {
+		t.Errorf("an agent gets: %s", r.errOut)
+	}
+	b.run(6, bridge, "thread", "delete", "t1", "--as", "writer")
+	b.run(2, bridge, "thread", "done", "t1", "--as", "owner", "--yes")
+	if out := b.ok("thread", "delete", "t1", "--as", "owner"); !strings.Contains(out, `Nothing was deleted. This removes t1 "Old plan" with 1 message for everybody`) {
+		t.Errorf("without --yes: %s", out)
+	}
+	b.ok("thread", "show", "t1")
+	if out := b.ok("thread", "delete", "t1", "--as", "owner", "--yes"); out != "Deleted t1 \"Old plan\" with 1 message.\n" {
+		t.Errorf("with --yes: %s", out)
+	}
+	if r := b.run(4, bridge, "read", "m1", "--as", "reader"); !strings.Contains(r.errOut, "message m1 was deleted by the owner") {
+		t.Errorf("read of a deleted message: %s", r.errOut)
+	}
+	b.run(4, bridge, "reply", "m1", "x", "--as", "reader")
+	b.run(4, bridge, "send", "--thread", "t1", "x", "--as", "reader")
+
+	p := b.pane(80, 24)
+	p.press("agent-bridge ui", "Enter")
+	p.shows("New plan")
+	p.press("Enter", "C-x")
+	p.shows(`Delete t2 "New plan" with 2 messages for everybody? This cannot be undone.`)
+	p.press("Enter")
+	p.shows("Nothing was changed.")
+	p.press("C-x", "y")
+	p.shows("There are no threads yet")
+
+	// The watcher still runs and the numbers go on.
+	if m := b.send("--as", "writer", "--to", "reader", "--title", "Next plan", "x"); m.ID != 4 || m.ThreadID != 3 {
+		t.Errorf("the next message is %+v", m)
+	}
+	w.expect(startup, 4)
+	p.shows("Next plan")
+}
+
+// The watchers of an older program run on while a newer one is installed. The test needs the older
+// program: AGENT_BRIDGE_TEST_OLD=/path/to/agent-bridge.
+func TestAnOlderProgramWorksOnTheSameMailbox(t *testing.T) {
+	old := os.Getenv("AGENT_BRIDGE_TEST_OLD")
+	if old == "" {
+		t.Skip("AGENT_BRIDGE_TEST_OLD is not set")
+	}
+	b := newBox(t)
+	for _, name := range []string{"writer", "reader"} {
+		b.run(0, old, "join", name, "--client", "script", "--session", name)
+	}
+	b.run(0, old, "send", "--as", "writer", "--to", "reader", "--title", "One", "x")
+	b.run(0, old, "send", "--as", "writer", "--to", "reader", "--title", "Two", "x")
+	w := b.watch(old, "watch", "--as", "reader")
+	w.expect(startup, 1, 2)
+	b.ok("thread", "delete", "t2", "--as", "owner", "--yes")
+	w.silent(1500 * time.Millisecond)
+	b.send("--as", "writer", "--thread", "t1", "from the new program")
+	w.expect(startup, 3)
+	b.run(0, old, "send", "--as", "writer", "--thread", "t1", "from the old program")
+	w.expect(startup, 4)
+	b.run(4, old, "read", "m2", "--as", "reader")
+	b.run(0, old, "read", "m3", "--as", "reader")
+	b.ok("read", "m4", "--as", "reader")
+}
+
 func TestTheAppKeepsTextAndTerminalWhenItIsStopped(t *testing.T) {
 	b := newBox(t)
 	b.member("writer")

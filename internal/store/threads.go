@@ -60,7 +60,7 @@ func scanThread(row interface{ Scan(...any) error }) (Thread, error) {
 func threadByID(ctx context.Context, q querier, id int64) (Thread, error) {
 	t, err := scanThread(q.QueryRowContext(ctx, threadColumns+"WHERE t.id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return t, fail(KindNotFound, "there is no thread t%d", id)
+		return t, missing(ctx, q, "threads", id)
 	}
 	if err != nil {
 		return t, err

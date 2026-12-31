@@ -75,6 +75,7 @@ func (m *model) replyKey(msg tea.KeyPressMsg) tea.Cmd {
 		if _, ok := m.drafts[replyDraft(c.id)]; ok {
 			m.say("Not sent. The text is kept, r continues it.")
 		}
+		return m.load(true) // the thread may have been deleted while the text kept it open
 	case key == "pgup":
 		c.scroll(1 - c.height)
 	case key == "pgdown":

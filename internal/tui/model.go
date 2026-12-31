@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/foobar-beer/agent-bridge/internal/store"
+	"github.com/foobar-beer/agent-bridge/internal/text"
 )
 
 const (
@@ -108,7 +109,9 @@ type (
 		threads []store.ThreadStatus
 		asked   int64
 		detail  *store.ThreadDetail
-		err     error
+		// gone says that the open thread was deleted.
+		gone bool
+		err  error
 	}
 	membersMsg struct {
 		members []store.MemberStatus
@@ -146,9 +149,16 @@ func (m *model) load(force bool) tea.Cmd {
 			return r
 		}
 		d, err := m.store.Thread(m.ctx, open)
-		r.detail, r.err = &d, err
+		if r.gone = isGone(err); !r.gone {
+			r.detail, r.err = &d, err
+		}
 		return r
 	}
+}
+
+func isGone(err error) bool {
+	var e *store.Error
+	return errors.As(err, &e) && e.Kind == store.KindNotFound
 }
 
 func (m *model) loadMembers() tea.Cmd {
@@ -263,10 +273,15 @@ func (m *model) onLoaded(msg loadedMsg) tea.Cmd {
 					m.looked[t.ID] = t.MessageCount
 				}
 			}
+			before := slices.IndexFunc(m.threads, func(t store.ThreadStatus) bool { return t.ID == m.cursor })
 			m.threads, m.loaded = msg.threads, true
 			slices.SortStableFunc(m.threads, func(a, b store.ThreadStatus) int { return cmp.Compare(rank(a), rank(b)) })
 			if len(m.threads) > 0 && !slices.ContainsFunc(m.threads, func(t store.ThreadStatus) bool { return t.ID == m.cursor }) {
-				m.cursor = m.threads[0].ID
+				// The thread under the cursor was deleted. The next one takes its place.
+				m.cursor = m.threads[min(max(0, before), len(m.threads)-1)].ID
+			}
+			if msg.gone && msg.asked == m.chat.id {
+				m.vanished()
 			}
 			if msg.detail != nil && msg.asked == m.chat.id {
 				first := !m.chat.loaded
@@ -277,11 +292,27 @@ func (m *model) onLoaded(msg loadedMsg) tea.Cmd {
 			}
 		}
 	}
-	if m.again || m.chat.id != msg.asked {
+	if m.again || m.chat.id != 0 && m.chat.id != msg.asked {
 		m.again = false
 		return m.load(true)
 	}
 	return nil
+}
+
+// vanished closes a conversation that was deleted elsewhere. Text that is being written stays on the
+// screen, so that the owner can still copy it.
+func (m *model) vanished() {
+	if m.reply != nil {
+		m.warn("t%d was deleted. Copy your text, it cannot be sent there.", m.chat.id)
+		return
+	}
+	m.warn("t%d was deleted.", m.chat.id)
+	m.chat = chat{}
+	if m.at == inChat {
+		m.at = inList
+	} else if m.form != nil {
+		m.form.back = inList
+	}
 }
 
 // quit ends the app after the changes that are still running. A message that is being sent would
@@ -361,6 +392,10 @@ func (m *model) common(key string, id int64) tea.Cmd {
 				m.at = inList
 			}
 		}
+	case "ctrl+x":
+		if t, ok := m.thread(id); ok {
+			m.askDelete(t)
+		}
 	case "d", "c":
 		t, ok := m.thread(id)
 		if !ok {
@@ -401,6 +436,28 @@ func (m *model) askState(t store.ThreadStatus, done bool) tea.Cmd {
 		})}
 	}
 	return nil
+}
+
+func (m *model) askDelete(t store.ThreadStatus) {
+	messages := fmt.Sprintf("%d messages", t.MessageCount)
+	if t.MessageCount == 1 {
+		messages = "1 message"
+	}
+	m.ask = &question{fmt.Sprintf("Delete t%d %q with %s for everybody? This cannot be undone.", t.ID, text.Clean(t.Title), messages), m.change(func() doneMsg {
+		if _, err := m.store.Delete(m.ctx, m.me, t.ID, false); err != nil {
+			return doneMsg{err: err}
+		}
+		return doneMsg{notice: fmt.Sprintf("t%d is deleted.", t.ID), after: func(m *model) tea.Cmd {
+			m.keep(replyDraft(t.ID), store.Draft{})
+			if m.chat.id == t.ID {
+				m.chat, m.reply = chat{}, nil
+				if m.at == inChat {
+					m.at = inList
+				}
+			}
+			return nil
+		}}
+	})}
 }
 
 // send stores a message. The draft is removed only after that, so a failure keeps the text.
