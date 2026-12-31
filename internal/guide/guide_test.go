@@ -76,7 +76,7 @@ func TestTheNameGoesIntoTheTexts(t *testing.T) {
 func TestGrokBotDeletesTheRoutinesThatItUses(t *testing.T) {
 	for id, want := range map[string][]string{
 		"grok-bot": {`Create a routine with the name "Watch agent-bridge inbox"`, `You need a second routine that starts when its wake URL is called. If you have one`,
-			`You need a routine that starts when its wake URL is called. If you have one`, `at the routine with the wake URL`, `Keep the routine with the wake URL`,
+			`You need a routine that starts when its wake URL is called. If you have one`, `at the routine that the bot named`, `Keep the routine with the wake URL`,
 			"Keep the 5 minutes until I tell you that the wake URL works.", "The wake URL works. Let the routine that checks"},
 		"disconnect": {"delete the routine \"Watch agent-bridge inbox\" and the one that agent-bridge wakes with its URL, then run `agent-bridge leave",
 			`Delete the routine "Watch agent-bridge inbox" and the one that agent-bridge wakes with its URL.`},
