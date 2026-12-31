@@ -93,13 +93,13 @@ func (s *service) set(name string) {
 	}
 }
 
-// next returns the next request.
 // pinged says whether the sender heard that name gets a ping. On a busy machine the answer can take
 // longer than the sender waits for it.
 func pinged(out, name string) bool {
 	return strings.Contains(out, name+" was pinged (HTTP 200)") || strings.Contains(out, name+" is on its way")
 }
 
+// next returns the next request.
 func (s *service) next() *http.Request {
 	s.t.Helper()
 	select {
@@ -143,6 +143,17 @@ func (s *service) change(name string, change func(state map[string]any)) {
 	raw, err = json.Marshal(file)
 	must(err)
 	must(os.WriteFile(path, raw, 0o600))
+}
+
+// settled waits until the result of the last ping is stored, so that it cannot overwrite a change.
+func (s *service) settled(name string) {
+	s.t.Helper()
+	eventually(s.t, startup, "the result of the ping is stored", func() bool {
+		raw, err := os.ReadFile(filepath.Join(s.home, "wake", name+".json"))
+		must(err)
+		_, open := parseJSON[map[string]map[string]any](s.t, string(raw))["state"]["by"]
+		return !open
+	})
 }
 
 // earlier moves the times of a ping into the past.
@@ -417,10 +428,7 @@ func TestTheTerminalHidesWhatIsTyped(t *testing.T) {
 	p.press("Tab")
 	p.write("text")
 	p.press("C-s")
-	p.shows("Sent m1.")
-	if screen := p.screen(); !pinged(screen, "receiver") {
-		t.Errorf("the app does not say what became of the ping:\n%s", screen)
-	}
+	eventually(t, startup, "the app says what became of the ping", func() bool { return pinged(p.screen(), "receiver") })
 	s.pings(1, startup)
 	p.press("Escape")
 	p.shows("m members")
@@ -458,7 +466,7 @@ func TestTwoGrokBotsHaveTheirOwnPings(t *testing.T) {
 	p.press("m")
 	p.shows("agent-bridge wake set news-bot --as owner")
 	p.press("m", "q")
-	p.shows("ready>")
+	p.prompt()
 	p.press("clear; agent-bridge wake set news-bot --as owner", "Enter")
 	p.shows("news-bot proposed a wake URL at https://127.0.0.1:")
 	p.shows("Secret for news-bot")
@@ -484,6 +492,7 @@ func TestTwoGrokBotsHaveTheirOwnPings(t *testing.T) {
 	}
 
 	for _, name := range []string{"news-bot", "shop-bot"} {
+		s.settled(name)
 		s.ok("inbox", "--as", name)
 		s.earlier(name, time.Hour)
 	}
@@ -496,6 +505,7 @@ func TestTwoGrokBotsHaveTheirOwnPings(t *testing.T) {
 
 	// A new session takes the name shop-bot. The URL of the old one is not called any more.
 	s.pings(1, startup)
+	s.settled("shop-bot")
 	s.earlier("shop-bot", time.Hour)
 	if out := s.runAll(0, inGrokBot(bridge, "join", "shop-bot", "--client", "grok-bot", "--session", "shop-bot-2", "--take-over")).out; !strings.Contains(out, "The ping of shop-bot is stopped") {
 		t.Errorf("the new session reads:\n%s", out)

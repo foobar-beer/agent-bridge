@@ -32,7 +32,7 @@ func (b box) pane(width, height int) *pane {
 		os.RemoveAll(dir)
 	})
 	p.tmux("-f", "/dev/null", "new-session", "-d", "-s", "ui", "-x", fmt.Sprint(width), "-y", fmt.Sprint(height), "env PS1='ready> ' sh")
-	p.shows("ready>")
+	p.prompt()
 	return p
 }
 
@@ -49,6 +49,15 @@ func (p *pane) press(keys ...string) {
 }
 
 func (p *pane) write(text string) { p.t.Helper(); p.press("-l", text) }
+
+// prompt waits until the shell takes the next command. Keys that arrive while a program still ends are lost.
+func (p *pane) prompt() {
+	p.t.Helper()
+	eventually(p.t, startup, "the shell waits for a command", func() bool {
+		lines := strings.Split(strings.TrimSpace(p.screen()), "\n")
+		return strings.TrimSpace(lines[len(lines)-1]) == "ready>"
+	})
+}
 
 // shows waits for a text and returns how long that took.
 func (p *pane) shows(text string) time.Duration {
@@ -176,7 +185,7 @@ func TestTheOwnerTakesPartInTheTerminalApp(t *testing.T) {
 	p.press("Escape")
 	p.shows("Threads")
 	p.press("q")
-	p.shows("ready>")
+	p.prompt()
 	if s := p.screen(); !strings.Contains(s, "\nEND") || strings.Contains(s, "News") {
 		t.Errorf("the app left something on the screen or did not bring back what was there:\n%s", s)
 	}
@@ -393,7 +402,7 @@ func TestTheAppKeepsTextAndTerminalWhenItIsStopped(t *testing.T) {
 		p.write(fmt.Sprintf("part%d ", i))
 		p.shows(fmt.Sprintf("part%d", i))
 		b.run(0, "sh", "-c", `kill -"$1" "$(cat "$HOME/pid")"`, "sh", signal)
-		p.shows("ready>")
+		p.prompt()
 		if after := p.modes(); after != before {
 			t.Errorf("after SIG%s the terminal is\n%s\nand before it was\n%s", signal, after, before)
 		}
