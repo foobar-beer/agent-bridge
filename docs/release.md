@@ -6,12 +6,22 @@ A release is made on your own machine. Run the tests on Linux and on a Mac first
 go test -count=1 ./...
 ```
 
-Then tag the commit, build the files and publish them:
+Then build the files from a clean and current `main`. `git status --short` must print nothing, because the build
+takes the files as they are in your directory:
 
 ```
+git switch main
+git pull
+git status --short
 git tag v1.2.3
-git push origin v1.2.3
+rm -rf dist
 go run ./release -tag v1.2.3
+```
+
+When the build is fine, publish the tag and the files:
+
+```
+git push origin v1.2.3
 gh release create v1.2.3 --verify-tag --title v1.2.3 --generate-notes \
   dist/agent-bridge-v1.2.3-*.tar.gz dist/checksums.txt dist/agentbridge.rb
 ```
