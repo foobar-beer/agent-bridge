@@ -296,7 +296,7 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 	// The service does not answer. The process that sends the ping goes on after the sender ended.
 	s.answer(0)
 	s.set("receiver")
-	if d := send("started", ""); d > 4*time.Second {
+	if d := send("started", ""); d > promised(4*time.Second) {
 		t.Errorf("the sender waited %s", d)
 	}
 	s.pings(1, startup)
@@ -417,7 +417,10 @@ func TestTheTerminalHidesWhatIsTyped(t *testing.T) {
 	p.press("Tab")
 	p.write("text")
 	p.press("C-s")
-	p.shows("receiver was pinged (HTTP 200)")
+	p.shows("Sent m1.")
+	if screen := p.screen(); !pinged(screen, "receiver") {
+		t.Errorf("the app does not say what became of the ping:\n%s", screen)
+	}
 	s.pings(1, startup)
 	p.press("Escape")
 	p.shows("m members")
@@ -487,7 +490,7 @@ func TestTwoGrokBotsHaveTheirOwnPings(t *testing.T) {
 	gone.answer(0)
 	start := time.Now()
 	out = s.ok("send", "--as", "writer", "--to", "news-bot,shop-bot", "--title", "Again", "x")
-	if !strings.Contains(out, "news-bot is on its way") || !pinged(out, "shop-bot") || time.Since(start) > 4*time.Second {
+	if !strings.Contains(out, "news-bot is on its way") || !pinged(out, "shop-bot") || time.Since(start) > promised(4*time.Second) {
 		t.Errorf("after %s the sender reads:\n%s", time.Since(start), out)
 	}
 

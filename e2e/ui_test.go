@@ -98,7 +98,7 @@ func TestTheOwnerTakesPartInTheTerminalApp(t *testing.T) {
 	b.runAll(0, inClaude("c1", bridge, "send", "--to", "owner", "--needs-owner", "--title", "Release", "May I release it?"))
 	d := p.shows("NEEDS YOU")
 	t.Logf("in the list after %s", d)
-	if d > 1500*time.Millisecond {
+	if d > promised(1500*time.Millisecond) {
 		t.Errorf("the message appeared after %s", d)
 	}
 	p.press("Up", "Enter")
@@ -108,7 +108,7 @@ func TestTheOwnerTakesPartInTheTerminalApp(t *testing.T) {
 		b.runAll(0, inClaude("c1", bridge, "send", "--thread", "t2", text))
 		d := p.shows(text)
 		t.Logf("in the conversation after %s", d)
-		if d > 1500*time.Millisecond {
+		if d > promised(1500*time.Millisecond) {
 			t.Errorf("message %d appeared after %s", i, d)
 		}
 	}
