@@ -10,6 +10,7 @@ import (
 	"github.com/foobar-beer/agent-bridge/internal/app"
 	"github.com/foobar-beer/agent-bridge/internal/guide"
 	"github.com/foobar-beer/agent-bridge/internal/store"
+	"github.com/foobar-beer/agent-bridge/internal/text"
 )
 
 // helpWidth is the longest line of a page. A longer one is hard to read in a wide window.
@@ -109,7 +110,7 @@ func (m *model) copyText(t guide.Topic, number int) tea.Cmd {
 	if m.guide.agent != "" {
 		command += " --name " + m.guide.agent
 	}
-	m.say("Copied. Not there? %s", command)
+	m.say("Copied. Not there?\n%s", command)
 	return tea.Batch(tea.SetClipboard(body), func() tea.Msg {
 		if m.opt.Copy == nil {
 			return nil
@@ -141,7 +142,7 @@ func (m *model) helpPage() ([]string, int) {
 	} else {
 		lines = helpLines()
 	}
-	room := max(1, m.height-3)
+	room := max(1, m.height-2-len(m.helpStatus()))
 	h.top = min(max(0, h.top), max(0, len(lines)-room))
 	return lines, room
 }
@@ -163,7 +164,7 @@ func (m *model) viewHelp() (string, *tea.Cursor) {
 		name = faint.Render("Name: ") + h.agent
 	}
 	if !h.open {
-		return m.frame(append([]string{m.sides(bold.Render("Help"), name, m.width)}, m.helpList(topics)...), m.helpStatus()), cursor
+		return m.frame(append([]string{m.sides(bold.Render("Help"), name, m.width)}, m.helpList(topics)...), m.helpStatus()...), cursor
 	}
 	title := app.Name + " keys"
 	if h.at < len(topics) {
@@ -175,7 +176,7 @@ func (m *model) viewHelp() (string, *tea.Cursor) {
 		more = fmt.Sprintf("%d more lines below", n)
 	}
 	page := []string{m.sides(bold.Render(title), name, m.width), m.rule(more, m.width)}
-	return m.frame(append(page, lines[h.top:min(len(lines), h.top+room)]...), m.helpStatus()), cursor
+	return m.frame(append(page, lines[h.top:min(len(lines), h.top+room)]...), m.helpStatus()...), cursor
 }
 
 func (m *model) helpList(topics []guide.Topic) []string {
@@ -204,21 +205,33 @@ func (m *model) helpList(topics []guide.Topic) []string {
 	return lines[top:min(len(lines), top+room)]
 }
 
-func (m *model) helpStatus() string {
+// helpStatus is one line. Only a notice that is longer takes more, because it can hold a command that has
+// to stay complete.
+func (m *model) helpStatus() []string {
 	h := &m.guide
 	switch {
-	case h.asking != nil && m.notice == "":
-		return faint.Render("enter use this name  esc cancel")
+	case m.notice != "" && m.cells.StringWidth(strings.ReplaceAll(m.notice, "\n", " ")) > m.width:
+		st := bold
+		if m.failed {
+			st = alert
+		}
+		var lines []string
+		for _, r := range text.Wrap(m.notice, m.width, m.cells) {
+			lines = append(lines, st.Render(r.Text))
+		}
+		return lines[:min(len(lines), 4)]
 	case m.notice != "":
-		return m.status()
+		return []string{m.status()}
+	case h.asking != nil:
+		return []string{faint.Render("enter use this name  esc cancel")}
 	case !h.open:
-		return faint.Render("enter open  n name of the agent  ? keys  esc close")
+		return []string{faint.Render("enter open  n name of the agent  ? keys  esc close")}
 	case h.at == len(m.topics()):
-		return faint.Render("up down scroll  esc all topics")
+		return []string{faint.Render("up down scroll  esc all topics")}
 	}
 	hint := "1 copies the text"
 	if n := len(m.topics()[h.at].Copies()); n > 1 {
 		hint = fmt.Sprintf("1 to %d copy a text", n)
 	}
-	return faint.Render(hint + "  n name of the agent  up down scroll  esc all topics")
+	return []string{faint.Render(hint + "  n name of the agent  up down scroll  esc all topics")}
 }

@@ -81,8 +81,11 @@ process is reading at that moment. Then it still holds the text until it is reus
 
 ## Removing a member
 
-`leave` only takes the session from a name. `remove` is for the owner and takes the member out of the mailbox. It
-is in no list any more, a message to everybody leaves it out and writing to the name fails as for an unknown one.
+`leave` only takes the session from a name. The mailbox stays and `--as` still works with it, so a watcher that was
+started with `--as NAME` goes on. The agent has to stop it.
+
+`remove` is for the owner and takes the member out of the mailbox. It is in no list any more, a message to
+everybody leaves it out and writing to the name fails as for an unknown one.
 A session that still runs under the name is told that it has not joined. The owner cannot be removed.
 
 The conversations stay readable and show the name as `beta (removed)`. That is also how the member is stored. No

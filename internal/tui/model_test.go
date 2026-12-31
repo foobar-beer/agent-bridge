@@ -1043,6 +1043,12 @@ func TestTheHelp(t *testing.T) {
 	s.press("1")
 	s.shows("Copied. Not there? agent-bridge guide grok-bot --text 1 --name grok-helper")
 	s.same("copied with the name", strings.Contains(copied, "NAME"), false)
+	s.resize(60, 20)
+	s.press("1")
+	s.shows("Copied. Not there?", "\nagent-bridge guide grok-bot --text 1 --name grok-helper")
+	s.press("G")
+	s.shows("If it does not work, install the program.")
+	s.resize(80, 24)
 	s.opt.Copy = func(context.Context, string) error { return context.DeadlineExceeded }
 	s.press("2")
 	s.shows("The text could not be copied")

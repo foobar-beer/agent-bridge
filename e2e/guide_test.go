@@ -97,8 +97,8 @@ func runGuide(b box, agent bool, commands []string) {
 func TestTheAppCopiesATextToTheClipboard(t *testing.T) {
 	b := newBox(t)
 	want := strings.TrimSpace(b.ok("guide", "grok-bot", "--text", "1"))
-	if n := strings.Count(want, "\n"); n != 6 {
-		t.Errorf("the text has %d line breaks, want those between its 6 paragraphs and lists:\n%s", n, want)
+	if n := strings.Count(want, "\n"); n != 7 {
+		t.Errorf("the text has %d line breaks, want the 7 of the page:\n%s", n, want)
 	}
 	for _, c := range []struct{ name, setting, start string }{
 		{"in tmux with its defaults", "external", "agent-bridge ui"},

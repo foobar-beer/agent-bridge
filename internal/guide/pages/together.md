@@ -14,4 +14,4 @@ Work on this with OTHER through agent-bridge. Start a conversation there, say wh
 
 You can also start it yourself. Press n in the app, choose both agents and write the task. Then both get it and you see every answer.
 
-An agent without a watcher is not woken. Tell it to look into its inbox.
+An agent without a watcher is not woken at once. When it is urgent, tell it to look into its inbox.

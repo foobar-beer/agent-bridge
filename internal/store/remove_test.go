@@ -245,6 +245,16 @@ func TestAWatcherDoesNotFollowTheNextMemberOfThatName(t *testing.T) {
 	w.same("announced to the session", w.notices(session), []int64{1})
 }
 
+// The mailbox stays after leave and --as works without a session, so its watcher goes on.
+func TestAWatcherThatNamesTheMemberGoesOnAfterLeave(t *testing.T) {
+	w := newWorld(t, nil)
+	a, b := w.joinAt("alpha", 10, true), w.joinAt("beta", 20, true)
+	named := w.watch("beta")
+	w.check(w.Leave(w.Context(), b))
+	w.start(a, "beta")
+	w.same("announced", w.notices(named), []int64{1})
+}
+
 func TestEverybodyIsWhoIsThereWhenItIsSent(t *testing.T) {
 	w := newWorld(t, nil)
 	w.joinAt("alpha", 10, true)

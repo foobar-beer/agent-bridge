@@ -64,6 +64,20 @@ func TestTheNameGoesIntoTheTexts(t *testing.T) {
 	}
 }
 
+// The routine that a Grok Bot creates has to be the one that it deletes later.
+func TestTheRoutineOfGrokBotHasOneName(t *testing.T) {
+	for id, want := range map[string][]string{
+		"grok-bot":   {`Create a routine with the name "Watch agent-bridge inbox"`},
+		"disconnect": {"delete your routine \"Watch agent-bridge inbox\", then run `agent-bridge leave", `Delete your routine "Watch agent-bridge inbox".`},
+	} {
+		for _, w := range want {
+			if !strings.Contains(page(id), w) {
+				t.Errorf("%s does not say: %s", id, w)
+			}
+		}
+	}
+}
+
 // Nothing runs the installer in a test, so at least there is only one way to call it.
 func TestTheInstallCommandIsTheOneOfTheReadme(t *testing.T) {
 	readme, err := os.ReadFile("../../README.md")
