@@ -1,0 +1,303 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+	"time"
+)
+
+// Message is a stored message.
+type Message struct {
+	ID          int64       `json:"id"`
+	ThreadID    int64       `json:"thread_id"`
+	ThreadTitle string      `json:"thread_title"`
+	ThreadState ThreadState `json:"thread_state"`
+	From        string      `json:"from"`
+	ReplyTo     int64       `json:"reply_to,omitempty"`
+	NeedsOwner  bool        `json:"needs_owner"`
+	SentAt      time.Time   `json:"sent_at"`
+	Body        string      `json:"body"`
+	Deliveries  []Delivery  `json:"deliveries"`
+}
+
+// Delivery is the state of a message for one recipient.
+type Delivery struct {
+	To         string     `json:"to"`
+	NotifiedAt *time.Time `json:"notified_at"`
+	ReadAt     *time.Time `json:"read_at"`
+	AckedAt    *time.Time `json:"acked_at"`
+}
+
+// SendRequest is a new message. Without ThreadID and ReplyTo it starts a thread and needs Title and
+// To. Otherwise To adds participants to the thread.
+type SendRequest struct {
+	From       Member
+	ThreadID   int64
+	ReplyTo    int64
+	Title      string
+	To         []string
+	Body       string
+	NeedsOwner bool
+}
+
+// SendResult describes the stored message.
+type SendResult struct {
+	ID          int64       `json:"id"`
+	ThreadID    int64       `json:"thread_id"`
+	ThreadTitle string      `json:"thread_title"`
+	ThreadState ThreadState `json:"thread_state"`
+	To          []string    `json:"to"`
+}
+
+// Send stores a message for every other participant of the thread.
+func (s *Store) Send(ctx context.Context, req SendRequest) (SendResult, error) {
+	if err := checkBody(req.Body); err != nil {
+		return SendResult{}, err
+	}
+	var res SendResult
+	err := s.write(ctx, func(tx *sql.Tx) (err error) {
+		res, err = s.send(ctx, tx, req)
+		return err
+	})
+	return res, err
+}
+
+func (s *Store) send(ctx context.Context, tx *sql.Tx, req SendRequest) (SendResult, error) {
+	now := s.now()
+	var none SendResult
+
+	// The recipients come first, so that a misspelled name creates nothing.
+	added := []Member{req.From}
+	for _, name := range req.To {
+		m, err := memberByName(ctx, tx, name)
+		if err != nil {
+			return none, err
+		}
+		if m.ID == req.From.ID {
+			return none, fail(KindInvalid, "%s cannot send a message to itself", name)
+		}
+		added = append(added, m)
+	}
+
+	if req.ReplyTo != 0 {
+		var threadID int64
+		err := tx.QueryRowContext(ctx, "SELECT thread_id FROM messages WHERE id = ?", req.ReplyTo).Scan(&threadID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return none, noMessage(req.ReplyTo)
+		}
+		if err != nil {
+			return none, err
+		}
+		if req.ThreadID != 0 && req.ThreadID != threadID {
+			return none, fail(KindInvalid, "message m%d belongs to thread t%d", req.ReplyTo, threadID)
+		}
+		req.ThreadID = threadID
+	}
+
+	var t Thread
+	if req.ThreadID == 0 {
+		title, err := cleanTitle(req.Title)
+		if err != nil {
+			return none, err
+		}
+		if len(added) == 1 {
+			return none, fail(KindInvalid, "a new thread needs at least one recipient")
+		}
+		t = Thread{Title: title, State: ThreadOpen}
+		if err := tx.QueryRowContext(ctx, "INSERT INTO threads (title, created_by, created_at) VALUES (?, ?, ?) RETURNING id",
+			title, req.From.ID, now).Scan(&t.ID); err != nil {
+			return none, err
+		}
+	} else {
+		var err error
+		if t, err = threadByID(ctx, tx, req.ThreadID); err != nil {
+			return none, err
+		}
+		if t.State == ThreadDone && !req.From.Owner {
+			return none, fail(KindRefused, "thread t%d is done, start a new one", t.ID)
+		}
+	}
+
+	for _, m := range added {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO participants (thread_id, member_id, joined_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+			t.ID, m.ID, now); err != nil {
+			return none, err
+		}
+	}
+
+	res := SendResult{ThreadID: t.ID, ThreadTitle: t.Title}
+	err := tx.QueryRowContext(ctx, `INSERT INTO messages (thread_id, sender_id, reply_to, body, needs_owner, created_at)
+		VALUES (?, ?, nullif(?, 0), ?, ?, ?) RETURNING id`,
+		t.ID, req.From.ID, req.ReplyTo, req.Body, req.NeedsOwner, now).Scan(&res.ID)
+	if err != nil {
+		return none, err
+	}
+
+	// A message that needs the owner reaches the owner, who does not become a participant by that.
+	res.To, err = collect(ctx, tx, func(r *sql.Rows) (name string, err error) { return name, r.Scan(&name) },
+		`SELECT m.name FROM members m WHERE m.id <> ?1 AND
+			(m.id IN (SELECT member_id FROM participants WHERE thread_id = ?2) OR (?3 AND m.is_owner)) ORDER BY m.name`,
+		req.From.ID, t.ID, req.NeedsOwner)
+	if err != nil {
+		return none, err
+	}
+	if len(res.To) == 0 {
+		return none, fail(KindInvalid, "nobody else takes part in thread t%d, add a recipient", t.ID)
+	}
+	for _, name := range res.To {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO deliveries (message_id, member_id) SELECT ?, id FROM members WHERE name = ?", res.ID, name); err != nil {
+			return none, err
+		}
+	}
+
+	res.ThreadState, err = s.applyLimit(ctx, tx, t, req.From, res.ID, now)
+	return res, err
+}
+
+// applyLimit is the runaway protection. A message from the owner continues the thread and starts the
+// count again. Any other message counts. The one that reaches the limit pauses the thread.
+func (s *Store) applyLimit(ctx context.Context, tx *sql.Tx, t Thread, from Member, messageID, now int64) (ThreadState, error) {
+	if from.Owner {
+		return ThreadOpen, resume(ctx, tx, t.ID, messageID)
+	}
+	limit := s.opt.Config.Pause
+	if t.State != ThreadOpen || !limit.Enabled {
+		return t.State, nil
+	}
+	var count int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM messages m JOIN threads t ON t.id = m.thread_id
+		WHERE t.id = ? AND m.id > t.limit_from AND m.created_at > ?`, t.ID, now-limit.Window.Milliseconds()).Scan(&count)
+	if err != nil || count < limit.Messages {
+		return ThreadOpen, err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE threads SET paused_at = ? WHERE id = ?", now, t.ID)
+	return ThreadPaused, err
+}
+
+// InboxItem is a received message without its body.
+type InboxItem struct {
+	ID          int64       `json:"id"`
+	ThreadID    int64       `json:"thread_id"`
+	ThreadTitle string      `json:"thread_title"`
+	ThreadState ThreadState `json:"thread_state"`
+	From        string      `json:"from"`
+	NeedsOwner  bool        `json:"needs_owner"`
+	SentAt      time.Time   `json:"sent_at"`
+	ReadAt      *time.Time  `json:"read_at"`
+	AckedAt     *time.Time  `json:"acked_at"`
+}
+
+// Inbox lists the unread messages of a member, or all of them, oldest first. Paused threads are
+// included: a pause stops the waking, it hides nothing.
+func (s *Store) Inbox(ctx context.Context, m Member, all bool) ([]InboxItem, error) {
+	var list []InboxItem
+	err := s.read(ctx, func(tx *sql.Tx) (err error) {
+		list, err = collect(ctx, tx, func(r *sql.Rows) (InboxItem, error) {
+			var (
+				v                        InboxItem
+				paused, done, read, acks sql.NullInt64
+				sent                     int64
+			)
+			err := r.Scan(&v.ID, &v.ThreadID, &v.ThreadTitle, &paused, &done, &v.From, &v.NeedsOwner, &sent, &read, &acks)
+			v.ThreadState, v.SentAt, v.ReadAt, v.AckedAt = stateOf(paused, done), toTime(sent), toTimePtr(read), toTimePtr(acks)
+			return v, err
+		}, `SELECT m.id, t.id, t.title, t.paused_at, t.done_at, f.name, m.needs_owner, m.created_at, d.read_at, d.acked_at
+			FROM deliveries d
+			JOIN messages m ON m.id = d.message_id
+			JOIN threads t ON t.id = m.thread_id
+			JOIN members f ON f.id = m.sender_id
+			WHERE d.member_id = ? AND (? OR d.read_at IS NULL) ORDER BY m.id`, m.ID, all)
+		return err
+	})
+	return list, err
+}
+
+// Read returns messages and marks those that were sent to m as read. When one of them does not
+// exist, nothing is marked.
+func (s *Store) Read(ctx context.Context, m Member, ids []int64) ([]Message, error) {
+	var list []Message
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		list = nil
+		for _, id := range ids {
+			if _, err := tx.ExecContext(ctx, "UPDATE deliveries SET read_at = ? WHERE message_id = ? AND member_id = ? AND read_at IS NULL",
+				s.now(), id, m.ID); err != nil {
+				return err
+			}
+			found, err := messages(ctx, tx, "m.id = ?", id)
+			if err != nil {
+				return err
+			}
+			if len(found) == 0 {
+				return noMessage(id)
+			}
+			list = append(list, found...)
+		}
+		return nil
+	})
+	return list, err
+}
+
+// Ack records that m took care of the messages, which includes having read them. When one of them
+// was not sent to m, nothing is recorded.
+func (s *Store) Ack(ctx context.Context, m Member, ids []int64) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		for _, id := range ids {
+			res, err := tx.ExecContext(ctx, `UPDATE deliveries SET read_at = coalesce(read_at, ?1), acked_at = coalesce(acked_at, ?1)
+				WHERE message_id = ?2 AND member_id = ?3`, s.now(), id, m.ID)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return err
+			} else if n == 0 {
+				return fail(KindNotFound, "no message m%d was sent to %s", id, m.Name)
+			}
+		}
+		return nil
+	})
+}
+
+func noMessage(id int64) error { return fail(KindNotFound, "there is no message m%d", id) }
+
+// messages loads messages with their deliveries. where is a condition on the message m.
+func messages(ctx context.Context, q querier, where string, arg any) ([]Message, error) {
+	list, err := collect(ctx, q, func(r *sql.Rows) (Message, error) {
+		v := Message{Deliveries: []Delivery{}}
+		var paused, done, reply sql.NullInt64
+		var sent int64
+		err := r.Scan(&v.ID, &v.ThreadID, &v.ThreadTitle, &paused, &done, &v.From, &reply, &v.NeedsOwner, &sent, &v.Body)
+		v.ThreadState, v.ReplyTo, v.SentAt = stateOf(paused, done), reply.Int64, toTime(sent)
+		return v, err
+	}, `SELECT m.id, t.id, t.title, t.paused_at, t.done_at, f.name, m.reply_to, m.needs_owner, m.created_at, m.body
+		FROM messages m JOIN threads t ON t.id = m.thread_id JOIN members f ON f.id = m.sender_id
+		WHERE `+where+` ORDER BY m.id`, arg)
+	if err != nil {
+		return nil, err
+	}
+
+	type row struct {
+		messageID int64
+		delivery  Delivery
+	}
+	deliveries, err := collect(ctx, q, func(r *sql.Rows) (row, error) {
+		var v row
+		var notified, read, acked sql.NullInt64
+		err := r.Scan(&v.messageID, &v.delivery.To, &notified, &read, &acked)
+		v.delivery.NotifiedAt, v.delivery.ReadAt, v.delivery.AckedAt = toTimePtr(notified), toTimePtr(read), toTimePtr(acked)
+		return v, err
+	}, `SELECT m.id, r.name, d.notified_at, d.read_at, d.acked_at
+		FROM messages m JOIN deliveries d ON d.message_id = m.id JOIN members r ON r.id = d.member_id
+		WHERE `+where+` ORDER BY m.id, r.name`, arg)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range deliveries {
+		i, ok := slices.BinarySearchFunc(list, d.messageID, func(m Message, id int64) int { return int(m.ID - id) })
+		if ok {
+			list[i].Deliveries = append(list[i].Deliveries, d.delivery)
+		}
+	}
+	return list, nil
+}
