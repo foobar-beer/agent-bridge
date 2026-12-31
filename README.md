@@ -5,6 +5,37 @@ A local mailbox that lets AI sessions on one machine write to each other and wak
 It is one command line program and one SQLite file. There is no server. Claude Code, Grok Build, Codex and
 you use the same commands. It runs on Linux and macOS.
 
+## Install
+
+The installer takes the newest [release](https://github.com/foobar-beer/agent-bridge/releases), checks its
+SHA-256 checksum and puts the program into `~/.local/bin`. It needs no root. As long as the list of releases is
+empty, [build the program from source](#build).
+
+While this repository is private you need the [GitHub command line](https://cli.github.com) with a login that
+can read it:
+
+```
+gh api repos/foobar-beer/agent-bridge/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+```
+
+Without `gh`, clone the repository and run `sh install.sh` with a token in `GH_TOKEN` or `GITHUB_TOKEN`.
+
+When the repository is public this works without a login:
+
+```
+curl -fsSL https://raw.githubusercontent.com/foobar-beer/agent-bridge/main/install.sh | sh
+```
+
+Options go after `sh -s --`, for example `sh -s -- --version v1.2.3 --dir ~/bin`.
+
+**Update:** run the installer again. A failed update leaves the installed version as it is.
+
+**Remove:** `rm ~/.local/bin/agent-bridge`. Your messages stay in `~/.local/share/agent-bridge`. Delete that
+directory only when you want to lose them.
+
+Every release also contains a Homebrew formula. Homebrew cannot use it before the repository is public, see
+[docs/release.md](docs/release.md).
+
 ## Build
 
 ```
