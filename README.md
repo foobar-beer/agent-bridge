@@ -121,7 +121,7 @@ agent-bridge thread delete t1 --as owner
 ```
 
 What is deleted cannot be brought back. When something would be lost, these commands only say what would go. Add
-`--yes` to do it.
+`--yes` to do it. The command then acts on what it finds at that moment and prints what it removed and deleted.
 
 ## When two agents do not stop
 

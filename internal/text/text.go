@@ -3,6 +3,7 @@ package text
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -100,6 +101,61 @@ func Conversation(t store.Thread, gone map[string]bool) string {
 		s += ", also with " + strings.Join(others, ", ")
 	}
 	return s
+}
+
+// Meanwhile says how a removal differs from the one that was shown before.
+func Meanwhile(before, after store.Removal) string {
+	var news []string
+	for _, b := range before.Members {
+		if !slices.ContainsFunc(after.Members, func(a store.RemovedMember) bool { return a.Name == b.Name }) {
+			news = append(news, b.Name+" came back or was removed")
+		}
+	}
+	for _, a := range after.Members {
+		i := slices.IndexFunc(before.Members, func(b store.RemovedMember) bool { return a.Name == b.Name })
+		switch {
+		case i < 0:
+			news = append(news, a.Name+" is away too")
+			continue
+		case before.Members[i].ID != a.ID:
+			news = append(news, a.Name+" is a new member with that name")
+			continue
+		}
+		if b := before.Members[i]; b.Presence != a.Presence {
+			state := Presence(a.Presence) + " now"
+			if a.Presence == store.NoSession {
+				state = "without a session now"
+			}
+			news = append(news, a.Name+" is "+state)
+		}
+		if before.Members[i].Unread != a.Unread {
+			news = append(news, fmt.Sprintf("%s has %s now", a.Name, Count(a.Unread, "unread message")))
+		}
+	}
+	for _, b := range before.Threads {
+		if !slices.ContainsFunc(after.Threads, func(a store.Thread) bool { return a.ID == b.ID }) {
+			news = append(news, fmt.Sprintf("t%d does not belong to it any more", b.ID))
+		}
+	}
+	for _, a := range after.Threads {
+		if i := slices.IndexFunc(before.Threads, func(b store.Thread) bool { return a.ID == b.ID }); i < 0 {
+			news = append(news, fmt.Sprintf("t%d belongs to it too", a.ID))
+		} else if s := MeanwhileIn(before.Threads[i], a); s != "" {
+			news = append(news, s)
+		}
+	}
+	return strings.Join(news, ", ")
+}
+
+// MeanwhileIn says what happened in a thread since it was shown before.
+func MeanwhileIn(before, after store.Thread) string {
+	switch n := after.MessageCount - before.MessageCount; {
+	case n > 0:
+		return fmt.Sprintf("t%d has %s", after.ID, Count(n, "new message"))
+	case !slices.Equal(before.Participants, after.Participants):
+		return fmt.Sprintf("other members take part in t%d", after.ID)
+	}
+	return ""
 }
 
 // Receipts says how far a message got with each recipient.

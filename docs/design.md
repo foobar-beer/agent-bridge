@@ -87,8 +87,13 @@ A session that still runs under the name is told that it has not joined. The own
 
 The conversations stay readable and show the name as `beta (removed)`. That is also how the member is stored. No
 member can take or address a name with a space. So the schema stays the same and a program of version 0.1.0 works
-on, it only lists such a row in `who`. A member that appears in no conversation is deleted completely. Whoever
-joins under the free name is a new member with an empty mailbox.
+on. Such a program does not know what the name means. It lists the row in `who` and a message that it writes in
+one of these conversations is also delivered to `beta (removed)`, where nobody reads it. A member that appears in
+no conversation is deleted completely. Whoever joins under the free name is a new member with an empty mailbox.
+
+A watcher that was started with `--as beta` ends when `beta` is removed, also one of version 0.1.0. Otherwise it
+would go on with the next member of that name. A watcher of a session stays, because it belongs to the session
+and announces nothing until that joins again.
 
 `--with-threads` also deletes every thread that the members take part in, for everybody in it. `--away` stands for
 all members whose session is away. A member that is live or maybe live is never among them. A member with a
@@ -97,7 +102,14 @@ named, because it may be used with `--as`.
 
 Without `--yes` the command changes nothing when something would be lost. That is a conversation, an unread
 message or the name of a session that may still be live. It says what would go, with the threads and the others in
-them. The states are checked again when the removal really happens.
+them. That list is no promise. `--yes` works out everything again and acts on what it finds at that moment. It
+prints the name of every member that it removed and the number and title of every thread that it deleted. The
+same holds for `thread delete`.
+
+The terminal app is stricter, because a person answers there for what is on the screen. The answer carries the
+members and the threads that were shown. When anything about them is different by then, nothing is changed. That
+can be a session that came back or went away, a new message or a new participant. The app says what it was and
+asks again with the new state.
 
 ## Who is calling
 
@@ -230,15 +242,26 @@ restart begins at zero.
 
 A message counts as read when every line of it was on the screen, in order from the first one. A jump to the
 end reads only what is visible there. Nothing counts while the window has no focus, as far as the terminal
-reports that. tmux does it only with `focus-events on`. A long new message stops at its first line instead of
-running through.
+reports that. tmux does it only with `focus-events on`. The window may change its size in between, the place in
+the text and what was read of it stay. When the database refuses to mark a message the app says so once and tries
+again every 5 seconds.
+
+The conversation opens where the messages begin that the owner has not seen. It stays there until the owner
+scrolls, however many arrive. Who has seen everything and is at the end follows what comes in. When it is more
+than fits on the screen the view stops at the first new message. All of that also holds for threads between
+agents.
+
+A message to everybody goes to all members at the time it is sent, except those that the owner unticked. That
+includes who joined after the text was written.
 
 `ctrl+x` deletes a thread after a question that names it. Only `y` confirms, every other key cancels.
 `m` opens the list of members, which removes one or all that are away, on request with their conversations.
 
 Unsent text is in `drafts.json` in the data directory, at most half a second after it was typed and also when the
 app is stopped or its window is closed. It is removed after the message is stored. It is a file and no table,
-because a new schema version would end the running watchers of an older program.
+because a new schema version would end the running watchers of an older program. When a thread was deleted
+elsewhere, the unsent answer to it moves into the draft of a new thread. Who deletes a thread in the app deletes
+the unsent answer with it.
 
 The app uses only the 16 colours of the terminal and no background, so it follows dark and light themes.
 

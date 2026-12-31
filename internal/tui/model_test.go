@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -353,6 +354,139 @@ func TestALongNewMessageDoesNotRunThrough(t *testing.T) {
 	s.shows("1 new below", "first text", "line-001")
 }
 
+// Several messages that are together longer than the screen must not run through either.
+func TestTheViewStaysWhereTheUnreadBegins(t *testing.T) {
+	six := func(s *screen) {
+		s.Helper()
+		for i := range 6 {
+			s.post("alpha", store.SendRequest{ThreadID: 1, Body: fmt.Sprintf("text %d", i+2) + strings.Repeat("\nmore", 7)})
+		}
+	}
+	// 20 lines of the screen are for messages, which is just enough for m2 and m3.
+	stays := func(s *screen) {
+		s.Helper()
+		for range 3 {
+			s.clock()
+			s.shows("4 new below", "m2", "text 2", "m3", "text 3")
+			s.hides("text 5")
+			s.same("unread", s.unread(), []int64{4, 5, 6, 7})
+		}
+		s.press("pgdown")
+		s.clock()
+		s.shows("text 4", "more", "text 5")
+		s.same("unread after a page", s.unread(), []int64{6, 7})
+		s.press("pgdown", "pgdown")
+		s.same("unread at the end", s.unread(), []int64{})
+		s.post("alpha", store.SendRequest{ThreadID: 1, Body: "short"})
+		s.clock()
+		s.shows("text 7", "m8", "short")
+		s.same("unread after a short one", s.unread(), []int64{})
+	}
+	begin := func(t *testing.T) *screen {
+		s := newScreen(t)
+		s.post("alpha", store.SendRequest{To: []string{"owner"}, Title: "Talk", Body: "text 1"})
+		return s
+	}
+	t.Run("on opening", func(t *testing.T) {
+		s := begin(t).start()
+		s.press("enter", "esc")
+		six(s)
+		s.clock()
+		s.press("enter")
+		stays(s)
+	})
+	t.Run("when the focus returns", func(t *testing.T) {
+		s := begin(t).start()
+		s.press("enter")
+		s.send(tea.BlurMsg{})
+		six(s)
+		s.clock()
+		s.same("unread without the focus", len(s.unread()), 6)
+		s.send(tea.FocusMsg{})
+		stays(s)
+	})
+	t.Run("while watching the end", func(t *testing.T) {
+		s := begin(t).start()
+		s.press("enter")
+		six(s)
+		stays(s)
+	})
+	t.Run("between agents", func(t *testing.T) {
+		s := newScreen(t).start()
+		s.post("alpha", store.SendRequest{To: []string{"beta"}, Title: "Talk", Body: "text 1"})
+		s.clock()
+		s.press("enter")
+		six(s)
+		s.clock()
+		s.clock()
+		s.shows("m2", "text 2", "text 3")
+		s.hides("text 5")
+		s.press("esc")
+		s.shows("4 not seen")
+	})
+}
+
+func TestAResizeKeepsWhatWasRead(t *testing.T) {
+	s := newScreen(t)
+	var words strings.Builder
+	for i := range 700 {
+		fmt.Fprintf(&words, "word-%03d ", i)
+		if i%100 == 99 {
+			words.WriteString("\n\n")
+		}
+	}
+	s.post("alpha", store.SendRequest{To: []string{"owner"}, Title: "Talk", Body: words.String()})
+	s.start()
+	s.press("enter", "pgdown")
+	s.resize(50, 20)
+	s.press("pgdown")
+	s.resize(160, 24)
+	s.resize(70, 30)
+	s.same("unread in the middle", s.unread(), []int64{1})
+	for range 5 {
+		s.press("pgdown")
+	}
+	s.shows("word-699")
+	s.same("unread at the end", s.unread(), []int64{})
+
+	// What was passed over is still not read.
+	s.post("alpha", store.SendRequest{ThreadID: 1, Body: words.String()})
+	s.clock()
+	s.press("G")
+	s.resize(50, 20)
+	s.press("G")
+	s.resize(120, 24)
+	s.shows("word-699")
+	s.same("unread after a jump", s.unread(), []int64{2})
+}
+
+func TestAReadThatFailsIsTriedAgainLater(t *testing.T) {
+	s := newScreen(t)
+	s.post("alpha", store.SendRequest{To: []string{"owner"}, Title: "Talk", Body: "x"})
+	db, err := sql.Open("sqlite", filepath.Join(s.dir, store.FileName))
+	s.check(err)
+	defer db.Close()
+	run := func(q string) {
+		t.Helper()
+		_, err := db.Exec(q)
+		s.check(err)
+	}
+	run("CREATE TRIGGER broken BEFORE UPDATE OF read_at ON deliveries BEGIN SELECT RAISE(ABORT, 'no space left'); END")
+	s.start()
+	s.press("enter")
+	s.shows("Cannot mark as read, trying again", "no space left")
+	s.now = s.now.Add(readRetry)
+	s.press("K")
+	s.clock()
+	s.hides("no space left")
+	run("DROP TRIGGER broken")
+	s.clock()
+	s.same("unread before the wait is over", s.unread(), []int64{1})
+	s.now = s.now.Add(readRetry)
+	s.clock()
+	s.same("unread after the next try", s.unread(), []int64{})
+}
+
 func TestAReplyAnswersTheNewestOrTheChosenMessage(t *testing.T) {
 	s := newScreen(t)
 	s.post("alpha", store.SendRequest{To: []string{"owner", "beta"}, Title: "Talk", Body: "from alpha"})
@@ -503,6 +637,33 @@ func TestStartAThreadAndWriteToEverybody(t *testing.T) {
 	d := s.thread(2)
 	s.same("everybody", d.Participants, []string{"alpha", "beta", "gamma", "owner"})
 	s.same("delivered to", len(d.Messages[0].Deliveries), 3)
+}
+
+// A kept message to everybody is also for those who joined since.
+func TestEverybodyMeansEverybodyWhenItIsSent(t *testing.T) {
+	s := newScreen(t).start()
+	join := func(name string) {
+		t.Helper()
+		_, err := s.agents.Join(t.Context(), store.JoinRequest{Name: name, Session: &store.SessionKey{Client: "test", ID: name}, Process: store.Process{PID: 5}})
+		s.check(err)
+	}
+	s.press("b", "tab")
+	s.write("Hello")
+	s.press("tab", "tab", "esc")
+	s.check(s.saveDrafts())
+	join("delta")
+	s.start()
+	s.press("b")
+	s.shows("To 4 of 4", "[x] delta", "Hello")
+	s.write("News")
+	s.press("up", "down", "space", "esc")
+	join("epsilon")
+	s.press("b")
+	s.shows("To 4 of 5", "[x] alpha", "[ ] beta", "[x] epsilon", "News", "Hello")
+	// This one joins when the list on the screen is already old.
+	join("zeta")
+	s.press("ctrl+s")
+	s.same("participants", s.thread(1).Participants, []string{"alpha", "delta", "epsilon", "gamma", "owner", "zeta"})
 }
 
 func TestTakePartWithoutWriting(t *testing.T) {
@@ -662,16 +823,34 @@ func TestAThreadIsDeletedElsewhere(t *testing.T) {
 	s.shows("Threads", "Talk 1", "t2 was deleted.")
 	s.same("the open thread", s.chat.id, 0)
 
-	// Text that is being written stays where it can be copied.
+	// Text that is being written stays on the screen and then becomes the draft of a new thread.
 	s.press("G", "enter", "r")
 	s.write("a long thought")
 	remove(1)
 	s.clock()
-	s.shows("a long thought", "t1 was deleted. Copy your text")
+	s.shows("a long thought", "t1 was deleted. Esc keeps your text")
 	s.press("ctrl+s")
-	s.shows("a long thought", "t1 was deleted. Copy your text")
+	s.shows("a long thought", "t1 was deleted. Esc keeps your text")
 	s.press("esc")
-	s.shows("Threads", "Talk 4", "t1 was deleted.")
+	s.shows("Threads", "Talk 4", "t1 was deleted. Your unsent text is in the draft of a new thread, n opens it.")
+	s.press("n")
+	s.shows("New thread", "a long thought")
+	s.press("esc")
+
+	// An answer that is not open is kept as well, below what is there, also over a restart.
+	s.press("enter", "r")
+	s.write("another one")
+	s.press("esc", "esc")
+	s.check(s.saveDrafts())
+	remove(4)
+	s.start()
+	s.shows("t4 was deleted. Your unsent text")
+	s.press("n")
+	s.shows("a long thought", "another one")
+	s.check(s.saveDrafts())
+	drafts, err := s.agents.Drafts()
+	s.check(err)
+	s.same("drafts", len(drafts), 1)
 }
 
 func TestRemoveMembers(t *testing.T) {
@@ -726,17 +905,81 @@ func TestRemoveMembers(t *testing.T) {
 	s.shows("t1 Kept")
 }
 
-// The session is resumed between the question and the answer.
-func TestAMemberThatCameBackIsNotRemoved(t *testing.T) {
-	s := newScreen(t).start()
-	s.press("m", "down", "ctrl+x")
-	s.shows("beta, away")
-	_, err := s.agents.MemberBySession(t.Context(), store.SessionKey{Client: "test", ID: "beta"}, store.Process{PID: 5})
-	s.check(err)
-	s.press("y")
-	s.shows("beta may be live again, nothing was removed")
-	_, err = s.agents.MemberByName(t.Context(), "beta")
-	s.check(err)
+// The mailbox changes between the question and the answer. Only what was on the screen may go.
+func TestTheAnswerCountsOnlyForWhatWasShown(t *testing.T) {
+	setUp := func(t *testing.T) *screen {
+		s := newScreen(t)
+		s.post("beta", store.SendRequest{To: []string{"alpha"}, Title: "First", Body: "x"})
+		return s.start()
+	}
+	process := func(s *screen, name string, pid int) {
+		s.Helper()
+		_, err := s.agents.MemberBySession(s.Context(), store.SessionKey{Client: "test", ID: name}, store.Process{PID: pid})
+		s.check(err)
+	}
+
+	t.Run("all that are away", func(t *testing.T) {
+		s := setUp(t)
+		s.press("m", "ctrl+a")
+		s.shows("beta, away")
+		s.post("gamma", store.SendRequest{To: []string{"alpha"}, Title: "Second", Body: "x"})
+		process(s, "gamma", 4)
+		s.press("t")
+		s.hides("gamma, ", "t2")
+		s.press("y")
+		s.shows("Nothing was removed, because gamma is away too, t2 belongs to it too.", "beta, away", "gamma, away",
+			"Delete these conversations", `t1 "First"`, `t2 "Second"`, "y yes, any other key no")
+		s.same("messages", len(s.thread(1).Messages)+len(s.thread(2).Messages), 2)
+		s.same("beta is still there", s.member("beta").Name, "beta")
+		s.press("esc")
+		s.shows("Nothing was changed.")
+		s.press("ctrl+a", "t", "y")
+		s.shows("Deleted 2 conversations. Removed beta, gamma")
+	})
+	t.Run("all that are away, but it came back", func(t *testing.T) {
+		s := setUp(t)
+		s.press("m", "ctrl+a")
+		process(s, "beta", 5)
+		s.press("y")
+		s.shows("Nothing was removed, because beta came back or was removed")
+		s.same("a question without members", s.ask == nil, true)
+		s.same("beta is still there", s.member("beta").Name, "beta")
+	})
+	t.Run("one member", func(t *testing.T) {
+		s := setUp(t)
+		s.press("m", "down", "ctrl+x", "t")
+		s.shows(`t1 "First" with 1 message`)
+		s.post("alpha", store.SendRequest{ThreadID: 1, Body: "y"})
+		s.post("beta", store.SendRequest{To: []string{"alpha"}, Title: "Second", Body: "x"})
+		s.press("y")
+		s.shows("Nothing was removed, because beta has 1 unread message now, t1 has 1 new", "message, t2 belongs to it too.", "beta, away, 1 unread message",
+			`t1 "First" with 2 messages`, `t2 "Second" with 1 message`)
+		s.same("messages", len(s.thread(1).Messages)+len(s.thread(2).Messages), 3)
+		process(s, "beta", 5)
+		s.press("y")
+		s.shows("Nothing was removed, because beta is live now.", "beta, live, its session loses the name")
+		s.press("y")
+		s.shows("Deleted 2 conversations. Removed beta")
+	})
+	t.Run("one member without the conversations", func(t *testing.T) {
+		s := setUp(t)
+		s.press("m", "down", "ctrl+x")
+		process(s, "beta", 5)
+		s.press("y")
+		s.shows("Nothing was removed, because beta is live now.", "beta, live", "Conversations that stay readable: 1", "t also delete")
+		s.same("beta is still there", s.member("beta").Name, "beta")
+	})
+	t.Run("one thread", func(t *testing.T) {
+		s := setUp(t)
+		s.press("ctrl+x")
+		s.shows(`Delete t1 "First" with 1 message for everybody?`)
+		s.post("alpha", store.SendRequest{ThreadID: 1, Body: "y"})
+		s.press("y")
+		s.shows("Nothing was deleted, because t1 has 1 new message.", `Delete t1 "First" with 2 messages for everybody?`)
+		s.same("messages", len(s.thread(1).Messages), 2)
+		s.press("y")
+		s.shows("There are no threads yet", "t1 is deleted.")
+	})
 }
 
 // The last conversation in the list has to be readable before it is deleted.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -13,6 +14,9 @@ import (
 
 // margin is the space to the left of a message. It holds the mark of the chosen one.
 const margin = 2
+
+// readRetry is the time between two tries to mark messages as read when the database refuses it.
+const readRetry = 5 * time.Second
 
 // chat is the open conversation and what of it is on the screen.
 type chat struct {
@@ -24,9 +28,10 @@ type chat struct {
 	// read since the thread was opened, so that "new" does not vanish while it is being read.
 	unread, fresh map[int64]bool
 	// shown counts the lines of an unread message that were on the screen, from its first line and
-	// without a gap. marking holds the messages that were shown completely.
-	shown   map[int64]int
-	marking map[int64]bool
+	// without a gap. seen holds the messages that were on it completely, marking those that are being
+	// marked as read.
+	shown         map[int64]int
+	seen, marking map[int64]bool
 
 	// The drawn messages. blocks[i] is where message i begins and ends in lines.
 	lines   []string
@@ -36,17 +41,19 @@ type chat struct {
 	changed bool
 
 	top, height int
-	// follow keeps the end in view when something is added. skipped is the last message at the time
-	// the owner went to the end, so nothing up to it is held on the screen any more.
-	follow  bool
-	skipped int64
-	chosen  int64
+	// follow keeps the end in view when something is added, but it never moves past the message hold.
+	// That is where the messages begin that the owner has not seen. skipped is the last message that
+	// was there when the owner went to the end or had seen everything.
+	follow        bool
+	hold, skipped int64
+	chosen        int64
 }
 
-type span struct{ from, to int }
+// span is where a message begins, where its text begins and where it ends.
+type span struct{ from, body, to int }
 
 func newChat(id int64) chat {
-	return chat{id: id, unread: map[int64]bool{}, fresh: map[int64]bool{}, shown: map[int64]int{}, marking: map[int64]bool{},
+	return chat{id: id, unread: map[int64]bool{}, fresh: map[int64]bool{}, shown: map[int64]int{}, seen: map[int64]bool{}, marking: map[int64]bool{},
 		bodies: map[int64][]row{}, follow: true}
 }
 
@@ -66,7 +73,10 @@ func (m *model) closeChat() {
 	}
 }
 
-func (c *chat) update(d store.ThreadDetail, me string) {
+// update takes over what was loaded. looked is how many messages the owner has looked at. It counts for
+// those that were not sent to the owner.
+func (c *chat) update(d store.ThreadDetail, me string, looked int) {
+	last, waiting := c.last(), c.waiting(me, looked)
 	c.detail, c.loaded, c.changed = d, true, true
 	clear(c.unread)
 	for _, v := range d.Messages {
@@ -76,6 +86,30 @@ func (c *chat) update(d store.ThreadDetail, me string) {
 			}
 		}
 	}
+	// What the owner has not seen yet keeps its place. Only when there is no such message the first new
+	// one gets it.
+	if waiting == 0 && c.last() > last {
+		c.skipped = last
+		c.hold = c.waiting(me, looked)
+	}
+}
+
+func (c *chat) last() int64 {
+	if n := len(c.detail.Messages); n > 0 {
+		return c.detail.Messages[n-1].ID
+	}
+	return 0
+}
+
+// waiting is the first message after skipped that the owner has not seen completely, or 0.
+func (c *chat) waiting(me string, looked int) int64 {
+	for i, v := range c.detail.Messages {
+		sent := slices.ContainsFunc(v.Deliveries, func(r store.Delivery) bool { return r.To == me })
+		if v.ID > c.skipped && v.From != me && (sent && c.unread[v.ID] && !c.seen[v.ID] || !sent && i >= looked) {
+			return v.ID
+		}
+	}
+	return 0
 }
 
 func (c *chat) index(id int64) int {
@@ -87,9 +121,8 @@ func (c *chat) end() int { return max(0, len(c.lines)-c.height) }
 // scroll moves by lines and stops at both ends.
 func (c *chat) scroll(by int) {
 	c.top = min(max(0, c.top+by), c.end())
-	c.follow = c.top == c.end()
-	if n := len(c.detail.Messages); c.follow && n > 0 {
-		c.skipped = c.detail.Messages[n-1].ID
+	if c.follow = c.top == c.end(); c.follow {
+		c.hold, c.skipped = 0, c.last()
 	}
 }
 
@@ -140,11 +173,6 @@ func (m *model) arrange() {
 		return
 	}
 	width, height := m.chatSize()
-	if width != c.width {
-		// The old lines do not exist any more. What was read of a long message starts again.
-		clear(c.bodies)
-		clear(c.shown)
-	}
 	if c.changed || width != c.width {
 		message, offset := 0, c.top
 		for i, b := range c.blocks {
@@ -152,25 +180,67 @@ func (m *model) arrange() {
 				message, offset = i, c.top-b.from
 			}
 		}
+		old, bodies, resized := c.blocks, c.bodies, width != c.width
+		if resized {
+			c.bodies = map[int64][]row{}
+		}
 		c.width, c.changed = width, false
 		m.draw(c)
+		if resized {
+			// Another width breaks the text at other places. The first line on the screen and how far a
+			// long message was shown keep their place in the text.
+			moved := func(i, lines int) int {
+				id, head := c.detail.Messages[i].ID, old[i].body-old[i].from
+				if lines < head {
+					return lines
+				}
+				return c.blocks[i].body - c.blocks[i].from + rowsWithin(c.bodies[id], letters(bodies[id][:lines-head]))
+			}
+			for i := range old {
+				if id := c.detail.Messages[i].ID; c.shown[id] > 0 {
+					c.shown[id] = moved(i, c.shown[id])
+				}
+			}
+			if message < len(old) {
+				offset = moved(message, min(offset, old[message].to-old[message].from))
+			}
+		}
 		if message < len(c.blocks) {
 			b := c.blocks[message]
-			c.top = b.from + min(offset, b.to-b.from-1)
+			c.top = b.from + min(offset, b.to-b.from)
 		}
 	}
 	c.height = height
 	if c.follow {
 		c.top = c.end()
-		// A long new message must not run through: its beginning stays on the screen.
-		for i, v := range c.detail.Messages {
-			if v.ID > c.skipped && c.unread[v.ID] && !c.marking[v.ID] {
-				c.top = min(c.top, c.blocks[i].from)
-				break
-			}
+		if i := c.index(c.hold); i >= 0 {
+			c.top = min(c.top, c.blocks[i].from)
 		}
 	}
 	c.top = min(c.top, c.end())
+}
+
+// letters counts what a body shows apart from spaces. No width changes that number.
+func letters(rows []row) int {
+	n := 0
+	for _, r := range rows {
+		for _, v := range r.text {
+			if v != ' ' {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// rowsWithin counts the rows that lie completely within the first n letters.
+func rowsWithin(rows []row, n int) int {
+	for i := range rows {
+		if n -= letters(rows[i : i+1]); n < 0 {
+			return i
+		}
+	}
+	return len(rows)
 }
 
 func (m *model) draw(c *chat) {
@@ -209,13 +279,14 @@ func (m *model) draw(c *chat) {
 			body = wrapBody(v.Body, room, m.cells)
 			c.bodies[v.ID] = body
 		}
+		start := len(c.lines)
 		for _, r := range body {
 			if r.code {
 				r.text = code.Render(r.text)
 			}
 			c.lines = append(c.lines, r.text)
 		}
-		c.blocks = append(c.blocks, span{from, len(c.lines)})
+		c.blocks = append(c.blocks, span{from, start, len(c.lines)})
 		c.lines = append(c.lines, "")
 	}
 	// The empty line after the last message is not worth scrolling to.
@@ -241,24 +312,33 @@ func (m *model) markShown() tea.Cmd {
 		if from, to := max(c.top, b.from)-b.from, min(c.top+c.height, b.to)-b.from; from <= c.shown[v.ID] && to > c.shown[v.ID] {
 			c.shown[v.ID] = to
 		}
-		if c.shown[v.ID] >= b.to-b.from {
-			c.marking[v.ID] = true
+		if c.seen[v.ID] = c.seen[v.ID] || c.shown[v.ID] >= b.to-b.from; c.seen[v.ID] {
 			ids = append(ids, v.ID)
 		}
 	}
-	if len(ids) == 0 {
+	if len(ids) == 0 || m.opt.Now().Before(m.readAgain) {
 		return nil
 	}
+	for _, id := range ids {
+		c.marking[id] = true
+	}
+	marking := c.marking // the owner may open another thread meanwhile
 	return m.start(m.change(func() doneMsg {
 		_, err := m.store.Read(m.ctx, m.me, ids)
 		if isGone(err) {
 			err = nil // deleted meanwhile, the next load notices it
 		}
-		return doneMsg{err: err, after: func(*model) tea.Cmd {
-			if err != nil {
-				for _, id := range ids {
-					delete(c.marking, id)
-				}
+		return doneMsg{after: func(m *model) tea.Cmd {
+			if err == nil {
+				m.readAgain = time.Time{}
+				return nil
+			}
+			if m.readAgain.IsZero() {
+				m.warn("Cannot mark as read, trying again: %v", err)
+			}
+			m.readAgain = m.opt.Now().Add(readRetry)
+			for _, id := range ids {
+				delete(marking, id)
 			}
 			return nil
 		}}

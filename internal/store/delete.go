@@ -13,23 +13,35 @@ import (
 // transaction, so no other process ever sees a database without it. The format of the database stays
 // the same that way and older programs that still run keep working with it.
 func (s *Store) Delete(ctx context.Context, m Member, id int64, dry bool) (Thread, error) {
-	var t Thread
-	err := s.write(ctx, func(tx *sql.Tx) (err error) {
+	t, _, err := s.delete(ctx, m, id, func(Thread) bool { return !dry })
+	return t, err
+}
+
+// DeleteShown deletes a thread that somebody saw before confirming. When it is different by now it
+// stays and the result is the thread as it is.
+func (s *Store) DeleteShown(ctx context.Context, m Member, shown Thread) (t Thread, deleted bool, err error) {
+	return s.delete(ctx, m, shown.ID, func(t Thread) bool { return sameThread(t, shown) })
+}
+
+func (s *Store) delete(ctx context.Context, m Member, id int64, wanted func(Thread) bool) (t Thread, deleted bool, err error) {
+	err = s.write(ctx, func(tx *sql.Tx) (err error) {
+		deleted = false
 		if t, err = threadByID(ctx, tx, id); err != nil {
 			return err
 		}
 		if !m.Owner {
 			return fail(KindRefused, "only the owner can delete thread t%d", id)
 		}
-		if dry {
+		if deleted = wanted(t); !deleted {
 			return nil
 		}
 		return deleteThreads(ctx, tx, []Thread{t})
 	})
-	if err == nil && !dry {
+	deleted = deleted && err == nil
+	if deleted {
 		s.emptyLog(ctx)
 	}
-	return t, err
+	return t, deleted, err
 }
 
 func deleteThreads(ctx context.Context, tx *sql.Tx, threads []Thread) error {

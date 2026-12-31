@@ -24,13 +24,15 @@ type RemoveRequest struct {
 	Confirmed bool
 	// Dry changes nothing.
 	Dry bool
-	// AwayOnly refuses a member that is live or maybe live. It is for a caller that confirmed the
-	// removal of one that was away.
-	AwayOnly bool
+	// Shown is what somebody saw before confirming. When anything is different by now, nothing is
+	// changed and the result says what would go instead.
+	Shown *Removal
 }
 
 // RemovedMember is a member as it was.
 type RemovedMember struct {
+	// ID tells a member from an earlier one with the same name.
+	ID       int64    `json:"-"`
 	Name     string   `json:"name"`
 	Presence Presence `json:"presence"`
 	Unread   int      `json:"unread"`
@@ -50,6 +52,16 @@ func (r Removal) NeedsConfirmation(withThreads bool) bool {
 	return withThreads && len(r.Threads) > 0 || slices.ContainsFunc(r.Members, func(m RemovedMember) bool {
 		return m.Unread > 0 || m.Presence == Live || m.Presence == Unknown
 	})
+}
+
+func (r Removal) equal(o Removal) bool {
+	return slices.Equal(r.Members, o.Members) && slices.EqualFunc(r.Threads, o.Threads, sameThread)
+}
+
+// sameThread says that a thread is still what it was. A single message is never deleted, so an equal
+// number means the same messages.
+func sameThread(a, b Thread) bool {
+	return a.ID == b.ID && a.MessageCount == b.MessageCount && slices.Equal(a.Participants, b.Participants)
 }
 
 // Remove takes members out of the mailbox. Only the owner can do that. When a confirmation is needed
@@ -92,7 +104,6 @@ func (s *Store) Remove(ctx context.Context, by Member, req RemoveRequest) (Remov
 			return fail(KindNotFound, "there is no member named %q", req.Name)
 		}
 
-		var ids []int64
 		for _, c := range found {
 			if c.owner {
 				return fail(KindRefused, "%s is the owner and cannot be removed", c.name)
@@ -116,21 +127,16 @@ func (s *Store) Remove(ctx context.Context, by Member, req RemoveRequest) (Remov
 					state = p
 				}
 			}
-			mayLive := state == Live || state == Unknown
-			if req.Name == "" && mayLive {
+			if req.Name == "" && (state == Live || state == Unknown) {
 				continue
 			}
-			if req.AwayOnly && mayLive {
-				return fail(KindRefused, "%s may be live again, nothing was removed", c.name)
-			}
-			ids = append(ids, c.id)
-			res.Members = append(res.Members, RemovedMember{c.name, state, c.unread})
+			res.Members = append(res.Members, RemovedMember{c.id, c.name, state, c.unread})
 		}
 
 		threads := map[int64]bool{}
-		for _, id := range ids {
+		for _, m := range res.Members {
 			list, err := collect(ctx, tx, func(r *sql.Rows) (v int64, err error) { return v, r.Scan(&v) },
-				"SELECT thread_id FROM participants WHERE member_id = ? ORDER BY thread_id", id)
+				"SELECT thread_id FROM participants WHERE member_id = ? ORDER BY thread_id", m.ID)
 			if err != nil {
 				return err
 			}
@@ -148,7 +154,10 @@ func (s *Store) Remove(ctx context.Context, by Member, req RemoveRequest) (Remov
 		}
 		slices.SortFunc(res.Threads, func(a, b Thread) int { return int(a.ID - b.ID) })
 
-		if len(ids) == 0 || req.Dry || !req.Confirmed && res.NeedsConfirmation(req.WithThreads) {
+		if len(res.Members) == 0 || req.Dry || !req.Confirmed && res.NeedsConfirmation(req.WithThreads) {
+			return nil
+		}
+		if req.Shown != nil && !res.equal(*req.Shown) {
 			return nil
 		}
 		if req.WithThreads {
@@ -156,8 +165,8 @@ func (s *Store) Remove(ctx context.Context, by Member, req RemoveRequest) (Remov
 				return err
 			}
 		}
-		for i, id := range ids {
-			if err := removeMember(ctx, tx, id, res.Members[i].Name); err != nil {
+		for _, m := range res.Members {
+			if err := removeMember(ctx, tx, m.ID, m.Name); err != nil {
 				return err
 			}
 		}
@@ -172,6 +181,11 @@ func (s *Store) Remove(ctx context.Context, by Member, req RemoveRequest) (Remov
 
 func removeMember(ctx context.Context, tx *sql.Tx, id int64, name string) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE member_id = ?", id); err != nil {
+		return err
+	}
+	// A watcher that names the member would go on with whoever gets the name next. Without its row it
+	// ends at its next check. A watcher of a session stays, because the session can join again.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM watchers WHERE client = '' AND session_id = ?", name); err != nil {
 		return err
 	}
 	var used bool

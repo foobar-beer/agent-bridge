@@ -86,19 +86,24 @@ func (m *model) onRemoval(msg removalMsg) {
 		m.warn("%v", msg.err)
 		return
 	}
-	if len(msg.res.Members) == 0 {
+	m.confirmRemoval(msg.req, msg.res, "")
+}
+
+// confirmRemoval asks for exactly what res names. why explains a question that comes back.
+func (m *model) confirmRemoval(req store.RemoveRequest, res store.Removal, why string) {
+	if len(res.Members) == 0 {
 		m.say("No session is away.")
 		return
 	}
-	req, res := msg.req, msg.res
-	req.Dry, req.Confirmed = false, true
-	// The question speaks of a member that is away. If it came back meanwhile, the answer is void.
-	req.AwayOnly = !slices.ContainsFunc(res.Members, func(v store.RemovedMember) bool {
-		return v.Presence == store.Live || v.Presence == store.Unknown
-	})
+	withThreads := req.WithThreads && len(res.Threads) > 0
+	req.Dry, req.Confirmed, req.WithThreads, req.Shown = false, true, false, &res
 
 	gone := map[string]bool{}
-	lines := []string{"Remove from the mailbox?"}
+	var lines []string
+	if why != "" {
+		lines = append(lines, "Nothing was removed, because "+why+".")
+	}
+	lines = append(lines, "Remove from the mailbox?")
 	for _, v := range res.Members {
 		gone[v.Name] = true
 		lines = append(lines, "  "+text.Leaving(v))
@@ -113,7 +118,9 @@ func (m *model) onRemoval(msg removalMsg) {
 		req.WithThreads = true
 		first.more = &question{lines: lines, yes: m.removal(req)}
 	}
-	m.ask = first
+	if m.ask = first; withThreads {
+		m.ask = first.more
+	}
 }
 
 func (m *model) removal(req store.RemoveRequest) tea.Cmd {
@@ -121,6 +128,17 @@ func (m *model) removal(req store.RemoveRequest) tea.Cmd {
 		res, err := m.store.Remove(m.ctx, m.me, req)
 		if err != nil {
 			return doneMsg{err: err}
+		}
+		if !res.Removed {
+			return doneMsg{after: func(m *model) tea.Cmd {
+				m.quitting = false
+				why := text.Meanwhile(*req.Shown, res)
+				m.warn("Nothing was removed, because %s.", why)
+				if m.at == inMembers && m.ask == nil && len(res.Members) > 0 {
+					m.confirmRemoval(req, res, why)
+				}
+				return m.loadMembers()
+			}}
 		}
 		var names []string
 		for _, v := range res.Members {

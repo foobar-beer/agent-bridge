@@ -59,7 +59,8 @@ removes every member whose session is away and never one that is live or maybe l
 --with-threads also deletes every conversation the members take part in, for everybody.
 
 Without --yes the command only says what would go when something would be lost: conversations,
-unread messages or the name of a session that may still be live.`,
+unread messages or the name of a session that may still be live. That list is no promise: --yes
+acts on what it finds when it runs and prints what it removed and deleted.`,
 			caller: true, setup: remove,
 		},
 		{name: "who", usage: "who", summary: "List the members and whether they can be woken", caller: true, setup: who},
@@ -85,7 +86,8 @@ to every participant of the thread. With --thread, --to adds participants.`,
 list shows the threads you take part in, the owner sees all of them. show prints a whole thread
 and marks nothing as read. done closes a thread. continue is for the owner: it opens a paused or
 finished thread again. delete is for the owner too: it removes a thread with all of its messages for
-good. Without --yes it only says what it would remove.`,
+good. Without --yes it only says what it would remove. With --yes it also deletes messages that
+arrived since then and prints how many went.`,
 			caller: true, setup: thread,
 		},
 		{

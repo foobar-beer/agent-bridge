@@ -14,8 +14,10 @@ import (
 const draftsName = "drafts.json"
 
 // Draft is text that was not sent yet. To and Title belong to a new thread, ReplyTo to an answer.
+// Except names who does not get a message to everybody.
 type Draft struct {
 	To      []string `json:"to,omitempty"`
+	Except  []string `json:"except,omitempty"`
 	Title   string   `json:"title,omitempty"`
 	ReplyTo int64    `json:"reply_to,omitempty"`
 	Body    string   `json:"body,omitempty"`

@@ -33,11 +33,14 @@ type Delivery struct {
 // SendRequest is a new message. Without ThreadID and ReplyTo it starts a thread and needs Title and
 // To. Otherwise To adds participants to the thread.
 type SendRequest struct {
-	From       Member
-	ThreadID   int64
-	ReplyTo    int64
-	Title      string
-	To         []string
+	From     Member
+	ThreadID int64
+	ReplyTo  int64
+	Title    string
+	To       []string
+	// Everybody adds all members at the time of sending, without the owner and those in Except.
+	Everybody  bool
+	Except     []string
 	Body       string
 	NeedsOwner bool
 }
@@ -70,6 +73,14 @@ func (s *Store) send(ctx context.Context, tx *sql.Tx, req SendRequest) (SendResu
 
 	// The recipients come first, so that a misspelled name creates nothing.
 	added := []Member{req.From}
+	if req.Everybody {
+		names, err := collect(ctx, tx, func(r *sql.Rows) (name string, err error) { return name, r.Scan(&name) },
+			"SELECT m.name FROM members m WHERE m.is_owner = 0 AND m.id <> ? AND "+present+" ORDER BY m.name", req.From.ID)
+		if err != nil {
+			return none, err
+		}
+		req.To = slices.Concat(req.To, slices.DeleteFunc(names, func(name string) bool { return slices.Contains(req.Except, name) }))
+	}
 	for _, name := range req.To {
 		m, err := memberByName(ctx, tx, name)
 		if err != nil {

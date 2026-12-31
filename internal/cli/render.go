@@ -118,6 +118,9 @@ func printRemoval(w io.Writer, r store.Removal, withThreads bool) {
 	switch {
 	case len(r.Threads) == 0:
 		return
+	case !withThreads && r.Removed:
+		fmt.Fprintf(w, "Conversations that stay readable: %d.\n", len(r.Threads))
+		return
 	case !withThreads:
 		fmt.Fprintf(w, "Conversations that stay readable: %d. --with-threads deletes them too.\n", len(r.Threads))
 		return

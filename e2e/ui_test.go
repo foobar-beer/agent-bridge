@@ -310,7 +310,7 @@ func TestTheOwnerRemovesMembers(t *testing.T) {
 	if out := b.ok("read", "m1", "--as", "maybe"); !strings.Contains(out, "from retired (removed)") {
 		t.Errorf("the kept message: %s", out)
 	}
-	has(remove(0, "--away", "--with-threads", "--yes", "--as", "owner"), "Removed:", "finished", "Deleted for everybody:", "Waiting")
+	has(remove(0, "--away", "--with-threads", "--yes", "--as", "owner"), "Removed:\n  finished, away, 1 unread message\nDeleted for everybody:\n  t2 \"Waiting\" with 1 message, also with maybe\n")
 	has(remove(0, "--away", "--as", "owner"), "No session is away")
 	b.run(4, bridge, "send", "--as", "maybe", "--to", "retired", "--title", "x", "x")
 	out := b.who()
@@ -365,7 +365,10 @@ func TestAnOlderProgramWorksOnTheSameMailbox(t *testing.T) {
 	b.run(0, old, "join", "gone", "--client", "script", "--session", "gone")
 	b.run(0, old, "send", "--as", "gone", "--thread", "t1", "last words")
 	w.expect(startup, 5)
+	named := b.watch(old, "watch", "--as", "gone")
+	eventually(t, startup, "the watcher is registered", func() bool { return b.who().member("gone").Watcher == "live" })
 	b.ok("remove", "gone", "--as", "owner", "--yes")
+	named.ends(startup)
 	b.run(0, old, "send", "--as", "writer", "--thread", "t1", "after that")
 	w.expect(startup, 6)
 	if out := b.run(0, old, "read", "m5", "--as", "reader").out; !strings.Contains(out, "from gone (removed)") {

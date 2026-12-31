@@ -8,8 +8,9 @@ import (
 	"slices"
 )
 
-// ErrReplaced ends a watcher after a newer one started for the same session.
-var ErrReplaced = errors.New("a newer watcher took over")
+// ErrReplaced ends a watcher after a newer one started for the same session or after the member that it
+// names was removed.
+var ErrReplaced = errors.New("the watcher is not registered any more")
 
 // WatchTarget is what a watcher follows: a session, whoever it is joined as, or a fixed member.
 type WatchTarget struct {

@@ -62,6 +62,9 @@ type model struct {
 	members  []store.MemberStatus
 	presence map[string]store.Presence
 
+	// readAgain is when the app may try again to mark messages as read, after the database refused it.
+	readAgain time.Time
+
 	revision       int64
 	loading, again bool
 	membersAt      time.Time
@@ -294,12 +297,15 @@ func (m *model) onLoaded(msg loadedMsg) tea.Cmd {
 			}
 			if msg.detail != nil && msg.asked == m.chat.id {
 				first := !m.chat.loaded
-				m.chat.update(*msg.detail, m.me.Name)
+				m.chat.update(*msg.detail, m.me.Name, m.looked[m.chat.id])
 				if first && m.reply != nil {
 					m.reply.to = m.replyTarget()
 				}
 			}
 		}
+	}
+	if msg.err == nil && !m.again {
+		m.rescue()
 	}
 	if m.again || m.chat.id != 0 && m.chat.id != msg.asked {
 		m.again = false
@@ -309,10 +315,10 @@ func (m *model) onLoaded(msg loadedMsg) tea.Cmd {
 }
 
 // vanished closes a conversation that was deleted elsewhere. Text that is being written stays on the
-// screen, so that the owner can still copy it.
+// screen until the owner closes it. Then rescue keeps it.
 func (m *model) vanished() {
 	if m.reply != nil {
-		m.warn("t%d was deleted. Copy your text, it cannot be sent there.", m.chat.id)
+		m.warn("t%d was deleted. Esc keeps your text for a new thread.", m.chat.id)
 		return
 	}
 	m.warn("t%d was deleted.", m.chat.id)
@@ -418,7 +424,7 @@ func (m *model) common(key string, id int64) tea.Cmd {
 		}
 	case "ctrl+x":
 		if t, ok := m.thread(id); ok {
-			m.askDelete(t)
+			m.askDelete(t.Thread, "")
 		}
 	case "d", "c":
 		t, ok := m.thread(id)
@@ -462,11 +468,28 @@ func (m *model) askState(t store.ThreadStatus, done bool) tea.Cmd {
 	return nil
 }
 
-func (m *model) askDelete(t store.ThreadStatus) {
+// askDelete asks for a thread as it is shown. why explains a question that comes back.
+func (m *model) askDelete(t store.Thread, why string) {
+	var lines []string
+	if why != "" {
+		lines = append(lines, "Nothing was deleted, because "+why+".")
+	}
 	what := fmt.Sprintf("Delete t%d %q with %s for everybody? This cannot be undone.", t.ID, text.Clean(t.Title), text.Count(t.MessageCount, "message"))
-	m.ask = &question{lines: []string{what}, yes: m.change(func() doneMsg {
-		if _, err := m.store.Delete(m.ctx, m.me, t.ID, false); err != nil {
+	m.ask = &question{lines: append(lines, what), yes: m.change(func() doneMsg {
+		now, deleted, err := m.store.DeleteShown(m.ctx, m.me, t)
+		if err != nil {
 			return doneMsg{err: err}
+		}
+		if !deleted {
+			return doneMsg{after: func(m *model) tea.Cmd {
+				m.quitting = false
+				why := text.MeanwhileIn(t, now)
+				m.warn("Nothing was deleted, because %s.", why)
+				if m.ask == nil && (m.at == inList || m.at == inChat && m.reply == nil) {
+					m.askDelete(now, why)
+				}
+				return nil
+			}}
 		}
 		return doneMsg{notice: fmt.Sprintf("t%d is deleted.", t.ID), after: func(m *model) tea.Cmd {
 			m.forget(t.ID)

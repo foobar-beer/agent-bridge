@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,7 +53,7 @@ func TestRemoveKeepsTheConversationsAndFreesTheName(t *testing.T) {
 	// Unread messages need a confirmation.
 	r := w.remove(RemoveRequest{Name: "beta"})
 	w.same("removed without a confirmation", r.Removed, false)
-	w.same("what would go", r.Members, []RemovedMember{{"beta", Away, 1}})
+	w.same("what would go", r.Members, []RemovedMember{{b.ID, "beta", Away, 1}})
 	w.same("members", w.names(), []string{"alpha", "beta", "owner"})
 	w.same("removed", w.remove(RemoveRequest{Name: "beta", Confirmed: true}).Removed, true)
 	w.same("members", w.names(), []string{"alpha", "owner"})
@@ -123,7 +124,7 @@ func TestRemoveWithThreads(t *testing.T) {
 func TestTheBulkRemovalTakesOnlyWhoIsAway(t *testing.T) {
 	w := newWorld(t, nil)
 	w.joinAt("live-one", 10, true)
-	w.joinAt("away-one", 20, false)
+	away := w.joinAt("away-one", 20, false)
 	w.joinAt("away-two", 30, false)
 	w.join("unknown-one")
 	_, err := w.Join(w.Context(), JoinRequest{Name: "no-session"})
@@ -136,7 +137,7 @@ func TestTheBulkRemovalTakesOnlyWhoIsAway(t *testing.T) {
 		}
 	}
 	r := w.remove(RemoveRequest{Confirmed: true})
-	w.same("removed", r.Members, []RemovedMember{{"away-one", Away, 0}})
+	w.same("removed", r.Members, []RemovedMember{{away.ID, "away-one", Away, 0}})
 	w.same("members", w.names(), []string{"away-two", "live-one", "no-session", "owner", "unknown-one"})
 	w.onCheck = nil
 	w.same("a second time", w.remove(RemoveRequest{Confirmed: true}).Removed, false)
@@ -150,14 +151,113 @@ func TestTheBulkRemovalTakesOnlyWhoIsAway(t *testing.T) {
 	w.check(run.Close(w.Context()))
 	w.same("without the watcher", w.remove(RemoveRequest{}).Removed, true)
 
-	// A single one that may be live needs a confirmation. A confirmation for an away one is not enough.
+	// A single one that may be live needs a confirmation.
 	for _, name := range []string{"live-one", "unknown-one"} {
 		w.same(name, w.remove(RemoveRequest{Name: name}).Removed, false)
-		_, err := w.Remove(w.Context(), w.owner, RemoveRequest{Name: name, Confirmed: true, AwayOnly: true})
-		w.refused(KindRefused, err)
 		w.same(name, w.remove(RemoveRequest{Name: name, Confirmed: true}).Removed, true)
 	}
 	w.same("without anything to lose", w.remove(RemoveRequest{Name: "no-session"}).Removed, true)
+}
+
+// Whatever changes after somebody saw what would go, nothing goes until that was seen too.
+func TestOnlyWhatWasShownIsRemoved(t *testing.T) {
+	for _, c := range []struct {
+		name, member string
+		change       func(w *world, a, b, c Member)
+		members      []string
+		threads      []int64
+	}{
+		{"another one went away and wrote", "", func(w *world, a, _, c Member) { w.start(c, "alpha"); w.alive[30] = false },
+			[]string{"beta", "gamma"}, []int64{1, 2}},
+		{"it came back", "", func(w *world, _, _, _ Member) { w.alive[20] = true }, []string{}, []int64{}},
+		{"it came back", "beta", func(w *world, _, _, _ Member) { w.alive[20] = true }, []string{"beta"}, []int64{1}},
+		{"a new thread", "beta", func(w *world, _, b, _ Member) { w.start(b, "alpha") }, []string{"beta"}, []int64{1, 2}},
+		{"a new message", "beta", func(w *world, _, b, _ Member) { w.post(b, 1) }, []string{"beta"}, []int64{1}},
+		{"a new participant", "beta", func(w *world, _, _, _ Member) { w.check(w.Enter(w.Context(), w.owner, 1)) }, []string{"beta"}, []int64{1}},
+		{"another member under the name", "beta", func(w *world, a, b, _ Member) {
+			w.remove(RemoveRequest{Name: "beta"})
+			w.joinAt("beta", 20, false)
+		}, []string{"beta"}, []int64{}},
+	} {
+		t.Run(c.name+" "+c.member, func(t *testing.T) {
+			w := newWorld(t, nil)
+			a, b, g := w.joinAt("alpha", 10, true), w.joinAt("beta", 20, false), w.joinAt("gamma", 30, true)
+			w.start(b, "alpha")
+			req := RemoveRequest{Name: c.member, WithThreads: true, Dry: true}
+			shown := w.remove(req)
+			c.change(w, a, b, g)
+			members, threads := w.names(), len(w.overview(w.owner))
+
+			req.Dry, req.Confirmed, req.Shown = false, true, &shown
+			r := w.remove(req)
+			w.same("removed", r.Removed, false)
+			w.same("members stay", w.names(), members)
+			w.same("threads stay", len(w.overview(w.owner)), threads)
+			names, ids := []string{}, []int64{}
+			for _, v := range r.Members {
+				names = append(names, v.Name)
+			}
+			for _, v := range r.Threads {
+				ids = append(ids, v.ID)
+			}
+			w.same("what would go now", fmt.Sprint(names, ids), fmt.Sprint(c.members, c.threads))
+			if len(names) > 0 {
+				req.Shown = &r
+				w.same("removed after the second look", w.remove(req).Removed, true)
+				w.same("threads", len(w.overview(w.owner)), threads-len(ids))
+			}
+		})
+	}
+}
+
+func TestOnlyTheThreadThatWasShownIsDeleted(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.join("alpha")
+	w.join("beta")
+	w.start(a, "beta")
+	shown := w.overview(w.owner)[1].Thread
+	w.post(a, 1)
+	now, deleted, err := w.DeleteShown(w.Context(), w.owner, shown)
+	w.check(err)
+	w.same("deleted", deleted, false)
+	w.same("messages", w.overview(w.owner)[1].MessageCount, 2)
+	_, deleted, err = w.DeleteShown(w.Context(), w.owner, now)
+	w.check(err)
+	w.same("deleted after the second look", deleted, true)
+	w.same("threads", len(w.overview(w.owner)), 0)
+}
+
+func TestAWatcherDoesNotFollowTheNextMemberOfThatName(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.joinAt("alpha", 10, true)
+	w.joinAt("beta", 20, false)
+	named := w.watch("beta")
+	session, err := w.StartWatch(w.Context(), WatchTarget{Session: SessionKey{"test", "beta"}}, Process{PID: 21})
+	w.check(err)
+	w.same("announced", w.notices(session), []int64{})
+	w.same("removed", w.remove(RemoveRequest{Name: "beta", Confirmed: true}).Removed, true)
+	w.joinAt("beta", 22, true)
+	w.start(a, "beta")
+	if _, err := named.Next(w.Context()); err != ErrReplaced {
+		t.Errorf("the watcher that names the member gets %v", err)
+	}
+	// The one of a session goes on with whoever the session is.
+	w.same("announced to the session", w.notices(session), []int64{1})
+}
+
+func TestEverybodyIsWhoIsThereWhenItIsSent(t *testing.T) {
+	w := newWorld(t, nil)
+	w.joinAt("alpha", 10, true)
+	w.joinAt("beta", 20, false)
+	w.start(w.get("beta"), "alpha")
+	w.remove(RemoveRequest{Name: "beta", Confirmed: true})
+	w.join("gamma")
+	w.join("delta")
+	r, err := w.Send(w.Context(), SendRequest{From: w.owner, Everybody: true, Except: []string{"delta"}, Title: "News", Body: "x"})
+	w.check(err)
+	w.same("recipients", r.To, []string{"alpha", "gamma"})
+	_, err = w.Send(w.Context(), SendRequest{From: w.owner, Everybody: true, Except: []string{"alpha", "delta", "gamma"}, Title: "News", Body: "x"})
+	w.refused(KindInvalid, err)
 }
 
 func TestRemoveInADatabaseOfTheFirstRelease(t *testing.T) {

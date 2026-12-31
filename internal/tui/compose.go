@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -70,6 +71,7 @@ func (m *model) replyKey(msg tea.KeyPressMsg) tea.Cmd {
 			func(m *model, _ store.SendResult) tea.Cmd {
 				if m.chat.id == thread {
 					m.reply, m.chat.chosen, m.chat.follow = nil, 0, true
+					m.chat.hold = m.chat.waiting(m.me.Name, m.looked[thread])
 				}
 				return nil
 			})
@@ -78,7 +80,7 @@ func (m *model) replyKey(msg tea.KeyPressMsg) tea.Cmd {
 		if _, ok := m.drafts[replyDraft(c.id)]; ok {
 			m.say("Not sent. The text is kept, r continues it.")
 		}
-		return m.load(true) // the thread may have been deleted while the text kept it open
+		return m.load(true) // the thread may have been deleted, then the text moves to a new one
 	case key == "pgup":
 		c.scroll(1 - c.height)
 	case key == "pgdown":
@@ -100,6 +102,35 @@ func (m *model) replyEdit(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+// rescue moves the unsent answers to threads that are gone into the draft of a new thread. The owner
+// could not reach them any more.
+func (m *model) rescue() {
+	if m.writes > 0 || m.at == inForm && m.form.kind == newThread {
+		return // a later load gets here again, also after the owner deleted a thread with its draft here
+	}
+	for _, key := range slices.Sorted(maps.Keys(m.drafts)) {
+		var id int64
+		if n, _ := fmt.Sscanf(key, "t%d", &id); n == 0 || m.reply != nil && m.chat.id == id {
+			continue
+		}
+		if _, ok := m.thread(id); ok {
+			continue
+		}
+		d := m.drafts[newThread]
+		body := m.drafts[key].Body
+		if strings.TrimSpace(d.Body) != "" {
+			body = d.Body + "\n\n" + body
+		}
+		if strings.Count(body, "\n") >= maxEditorLines {
+			continue // the editor cannot hold both, this one waits until the other is sent
+		}
+		d.Body = body
+		m.keep(newThread, d)
+		m.keep(key, store.Draft{})
+		m.warn("t%d was deleted. Your unsent text is in the draft of a new thread, n opens it.", id)
+	}
+}
+
 type field int
 
 const (
@@ -116,9 +147,11 @@ const (
 
 // form starts a thread.
 type form struct {
-	kind   string
-	field  field
-	to     map[string]bool
+	kind  string
+	field field
+	// picked are the names that the owner ticked. In a message to everybody they are those that the owner
+	// unticked, so that a session that joins later belongs to everybody too.
+	picked map[string]bool
 	at     int // the line in the list of members
 	title  textinput.Model
 	editor *editor
@@ -131,19 +164,14 @@ func (m *model) agents() []store.MemberStatus {
 }
 
 func (m *model) openForm(kind string) tea.Cmd {
-	d, kept := m.drafts[kind]
-	f := &form{kind: kind, to: map[string]bool{}, title: textinput.New(), editor: newEditor(d.Body), back: m.at}
+	d := m.drafts[kind]
+	f := &form{kind: kind, picked: map[string]bool{}, title: textinput.New(), editor: newEditor(d.Body), back: m.at}
 	f.title.Prompt = ""
 	f.title.SetVirtualCursor(false)
 	f.title.SetStyles(textinput.Styles{})
 	f.title.SetValue(d.Title)
-	for _, name := range d.To {
-		f.to[name] = true
-	}
-	if kind == toEverybody && !kept {
-		for _, a := range m.agents() {
-			f.to[a.Name] = true
-		}
+	for _, name := range slices.Concat(d.To, d.Except) {
+		f.picked[name] = true
 	}
 	m.form, m.at = f, inForm
 	if kind == toEverybody {
@@ -165,10 +193,17 @@ func (m *model) focusField(to field) {
 	}
 }
 
-func (m *model) recipients() []string {
+func (f *form) receives(name string) bool { return f.picked[name] != (f.kind == toEverybody) }
+
+func (f *form) choose(name string, receives bool) {
+	f.picked[name] = receives != (f.kind == toEverybody)
+}
+
+// recipients lists the members that receive the message, or with false those that do not.
+func (m *model) recipients(receive bool) []string {
 	var names []string
 	for _, a := range m.agents() {
-		if m.form.to[a.Name] {
+		if m.form.receives(a.Name) == receive {
 			names = append(names, a.Name)
 		}
 	}
@@ -181,9 +216,15 @@ func (m *model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	case m.sending:
 		return nil
 	case isSend(key):
-		to := m.recipients()
+		req := store.SendRequest{From: m.me, Title: f.title.Value(), Body: f.editor.text()}
+		if f.kind == toEverybody {
+			// The store decides who that is when it stores the message.
+			req.Everybody, req.Except = true, m.recipients(false)
+		} else {
+			req.To = m.recipients(true)
+		}
 		switch {
-		case len(to) == 0:
+		case len(m.recipients(true)) == 0:
 			m.warn("Choose who receives the message.")
 			m.focusField(fieldTo)
 			return nil
@@ -192,7 +233,7 @@ func (m *model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.focusField(fieldTitle)
 			return nil
 		}
-		return m.send(store.SendRequest{From: m.me, To: to, Title: f.title.Value(), Body: f.editor.text()}, f.kind,
+		return m.send(req, f.kind,
 			func(m *model, res store.SendResult) tea.Cmd {
 				m.form = nil
 				return m.open(res.ThreadID)
@@ -233,12 +274,13 @@ func (m *model) chooseKey(key string) {
 		m.focusField(fieldTitle)
 	case "space":
 		if f.at < len(agents) {
-			f.to[agents[f.at].Name] = !f.to[agents[f.at].Name]
+			name := agents[f.at].Name
+			f.choose(name, !f.receives(name))
 		}
 	case "a":
-		all := len(m.recipients()) < len(agents)
+		all := len(m.recipients(true)) < len(agents)
 		for _, a := range agents {
-			f.to[a.Name] = all
+			f.choose(a.Name, all)
 		}
 	}
 	f.at = min(max(0, f.at), max(0, len(agents)-1))
@@ -262,8 +304,13 @@ func (m *model) formEdit(msg tea.Msg) tea.Cmd {
 }
 
 func (m *model) keepForm() {
-	d := store.Draft{To: m.recipients(), Title: m.form.title.Value(), Body: m.form.editor.text()}
-	if old := m.drafts[m.form.kind]; old.Title != d.Title || old.Body != d.Body || !slices.Equal(old.To, d.To) {
+	d := store.Draft{Title: m.form.title.Value(), Body: m.form.editor.text()}
+	if m.form.kind == toEverybody {
+		d.Except = m.recipients(false)
+	} else {
+		d.To = m.recipients(true)
+	}
+	if old := m.drafts[m.form.kind]; old.Title != d.Title || old.Body != d.Body || !slices.Equal(old.To, d.To) || !slices.Equal(old.Except, d.Except) {
 		m.keep(m.form.kind, d)
 	}
 }
@@ -282,7 +329,7 @@ func (m *model) viewForm(width, height int) ([]string, *tea.Cursor) {
 		return "  " + s
 	}
 	lines := []string{m.fit(bold.Render(heading), width), "",
-		label(fieldTo, fmt.Sprintf("To %d of %d", len(m.recipients()), len(agents)))}
+		label(fieldTo, fmt.Sprintf("To %d of %d", len(m.recipients(true)), len(agents)))}
 
 	room := min(len(agents), max(1, min(height/3, height-12)))
 	top := min(max(0, f.at-room/2), max(0, len(agents)-room))
@@ -300,7 +347,7 @@ func (m *model) viewForm(width, height int) ([]string, *tea.Cursor) {
 	}
 	for i := top; i < min(len(agents), top+room); i++ {
 		a, box := agents[i], "[ ]"
-		if f.to[a.Name] {
+		if f.receives(a.Name) {
 			box = "[x]"
 		}
 		line := m.fit(columns(box, a.Name, text.Client(a.Client), text.Presence(a.Presence), text.Watcher(a.Watcher)), width)
