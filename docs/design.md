@@ -142,7 +142,9 @@ to ignore it, because a sandbox can hide the client process.
 | `codex` | `codex` | `CODEX_THREAD_ID` |
 | `grok-bot` | `grok-bot` | none, it has to say who it is |
 
-Any other client works with the flags or the variable.
+Any other client works with the flags or the variable. The owner can also add it to `clients.json`, see
+[Connecting any AI](connect.md). It is a file of its own, because version 0.1.0 refuses a new key in `config.json`. The
+entries go before the table. A client of the list without a session id is still told apart from the session around it.
 
 `CODEX_THREAD_ID` was checked with codex-cli 0.180.0, which sets it in every shell command to the session id.
 
@@ -231,8 +233,8 @@ the thread.
 ## Pings
 
 A client such as Grok Bot runs no watcher, so nothing wakes it when mail arrives. The owner can set a ping for such
-a member. It is an HTTPS request to a wake URL of the service behind it. Without that setting nothing ever leaves
-the machine.
+a member. It is an HTTPS request to a wake URL of the service behind it, or a command on this machine. Without a wake
+URL nothing ever leaves the machine.
 
 A wake URL belongs to one session of the client. So every member has a URL, a secret, a timing and a failure state
 of its own. A ping that is slow or broken does not hold up the others.
@@ -257,6 +259,24 @@ newer proposal arrives while the owner types the secret, the one that was shown 
 Only the owner can set, test, show and switch off a ping. `wake show` lists every member as `active`, `waiting for your
 confirmation`, `stopped` or `off`. `who` and the terminal app say when a proposal waits or a ping stopped. The command
 for it is printed only in a plain terminal, so no agent gets it served. `wake off` also declines a proposal.
+
+### A command instead of a URL
+
+`wake set NAME --command PROGRAM ...` starts a program in place of the request. Codex is woken that way with `codex
+queue`. All rules below are the same.
+
+- The command is a list of arguments and no shell reads it. `{session}` and `{name}` are filled in when it is set or
+  proposed, so what the owner sees is what runs later. Nothing is filled in at that time. No part of a message, its title
+  or its sender can get into it.
+- A member can propose a command. The owner sees all of it with the full path of the program and has to answer `y`,
+  or add `--yes` outside of a terminal. An argument with a line break or an invisible character is refused, so nothing in
+  it can hide. It has at most 1000 characters.
+- It runs in the home directory with the `PATH` that the owner had. Of the other variables it gets only those of the
+  user and the desktop, because the process that starts it can be a shell of another AI session. It may take 10 seconds.
+- Exit code 0 counts as woken. Any other one is an error. When the command fails inside a PID namespace of its own, that
+  counts as not sent, because the sandbox is the likely reason and another process may try.
+- Its output goes nowhere, except to the owner in `wake test`.
+- `wake show` prints the command, so it should contain no secret.
 
 ### When the session changes
 
@@ -301,7 +321,7 @@ Every ping can cost the owner usage. So these rules keep them few:
 - Two pings are at least 2 minutes apart. A message that comes in between waits for the rest of that time. When the
   member looks before, there is no ping.
 - After an answer that is an error the next try comes after 1 minute, then after 2, 4 and so on up to 24 hours.
-  When nothing was sent, because there is no network, it may follow after 15 seconds.
+  When nothing was sent, because there is no network or a sandbox blocks it, another process may try after 2 seconds.
 - A request without an answer counts like a ping, because it may have woken the member.
 
 Messages that were there before the first ping was set cause none. A ping that is set again keeps those that waited
@@ -310,10 +330,11 @@ and forgets the failures. `wake test` sends one request in any case and changes 
 ### Who sends it
 
 There is no daemon. The process that stores a message starts `agent-bridge wake run` as a process of its own, which
-goes on when the sender ends. The sender waits at most 1 second to say what came of it. The message is stored
-before, so a ping never makes sending fail. `send`, `reply`, `thread continue` and the terminal app do this. The
-arguments of that process are always the same two words. When the owner sends in the app and quits at once, the app
-starts that process before it ends.
+goes on when the sender ends. The sender waits at most 1 second to say what came of it. In a sandbox with its own PID
+namespace that process ends with the sender, so it waits up to 5 seconds there. The message is stored before, so a
+ping never makes sending fail. `send`, `reply`, `thread continue` and the terminal app do this. The arguments of that
+process are always the same two words. When the owner sends in the app and quits at once, the app starts that process
+before it ends.
 
 `wake run` takes over a ping in the write lock of the database, so two senders cannot send it twice. Several pings
 go out at the same time. It waits up to 2 minutes when a ping is due only then and checks again before it sends. When
@@ -351,8 +372,8 @@ host. They are files and no table, because a new schema version would end the ru
 An agent runs under the same user account and could read or change the file. The rule that only the owner manages
 pings stops mistakes, see [Trust](#trust).
 
-A webhook is one type of wake-up. The package `internal/wake` hides what a type does, so another one, such as a local
-command, needs no change in the rules above.
+A webhook and a command are types of wake-ups. The package `internal/wake` hides what a type does, so another one needs
+no change in the rules above.
 
 ## Terminal app
 

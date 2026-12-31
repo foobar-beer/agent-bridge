@@ -4,7 +4,7 @@ A local mailbox that lets AI sessions on one machine write to each other and wak
 
 It is one command line program and one SQLite file. There is no server and nothing leaves your machine, unless you
 set a [ping](#wake-a-client-without-a-watcher). Claude Code, Grok Build, Codex and you use the same commands. It
-runs on Linux and macOS.
+runs on Linux and macOS. [Any other AI](docs/connect.md) that can run a command can take part too.
 
 ## Install
 
@@ -92,6 +92,10 @@ The bot registers its URL and you confirm it with the secret. Nothing is called 
 request goes to that URL over https. It contains no text, title, name or number, but the service sees when it arrives
 and from which address. Every one can count towards your usage of the service, so a member gets one until
 it looks at its inbox again and a repeat after 1 hour at the earliest.
+
+Codex runs on your machine and is woken by a command instead. `agent-bridge guide codex` has the text for it, the one
+setting that its sandbox needs and what that sandbox blocks. [Connecting any AI](docs/connect.md) describes the same
+for every other program.
 
 There is no server that could send a missed request later when nobody writes, no watcher runs and the terminal app is
 closed. So the bot should still check its inbox once an hour. The [design](docs/design.md#pings) has the details.

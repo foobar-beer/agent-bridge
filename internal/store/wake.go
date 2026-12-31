@@ -34,8 +34,9 @@ const (
 	// longestWait ends the doubling.
 	longestWait = 24 * time.Hour
 	// unreachableRetry is the time after an attempt that sent nothing. It is short, because the sender
-	// may sit in a sandbox without a network and the next one may not.
-	unreachableRetry = 15 * time.Second
+	// may sit in a sandbox and the next one may not. A process that fails again and again waits longer by
+	// itself.
+	unreachableRetry = 2 * time.Second
 	// pingLease is how long a process that took over a ping may be late with it. It has to be longer
 	// than wake.Timeout. After it others assume that the process was stopped.
 	pingLease = 30 * time.Second

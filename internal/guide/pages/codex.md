@@ -56,6 +56,18 @@ agent-bridge wake show --as OWNER
 
 - Every wake-up is a turn of Codex and counts towards your plan. It gets one and no other before it has looked into its inbox. If it does not look, the next one comes after 1 hour at the earliest.
 - The command belongs to this session. When another session takes over the name, the wake-ups stop until you confirm a new one.
-- Codex cannot wake others that need a command or show you a notification, because its sandbox blocks both. That happens as soon as another agent writes, a watcher runs or the app is open.
+
+## What its sandbox means
+
+Codex sends and reads messages from its sandbox. An agent with a watcher, such as Claude Code, notices them within 2 seconds as always. What the sandbox blocks is starting another program. So an agent that needs a wake URL or a command is not woken by Codex itself. The next process outside of the sandbox does it.
+
+- A watcher of any other agent or the open app does it within about 5 seconds on Linux and 15 seconds on a Mac.
+- When none of them runs, it waits until somebody outside of a sandbox sends a message. That can take as long as you like.
+
+So keep the app open or one Claude Code session running that has joined. This in a terminal of its own is enough too. It also prints every message to you:
+
+```sh
+agent-bridge watch --as OWNER
+```
 
 @not-found

@@ -291,9 +291,9 @@ func TestAFailedPingIsTriedAgain(t *testing.T) {
 		w.same("told", w.told("beta", w.clock), PingFailed)
 	}
 	attempt(wake.Unreachable)
-	w.clock = w.clock.Add(15 * time.Second)
+	w.clock = w.clock.Add(2 * time.Second)
 	attempt(wake.Unreachable)
-	w.clock = w.clock.Add(15 * time.Second)
+	w.clock = w.clock.Add(2 * time.Second)
 	attempt(wake.Refused)
 	w.same("after an error", w.claim("p"), "beta 1m0s")
 	w.clock = w.clock.Add(time.Minute)

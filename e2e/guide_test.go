@@ -1,6 +1,8 @@
 package e2e
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -16,7 +18,7 @@ type guideTopic struct {
 }
 
 // foreign are the commands of other programs in the guide. They would change the machine.
-var foreign = regexp.MustCompile(`^(gh api repos/|claude plugin |grok plugin |/plugin |/agent-bridge:join )`)
+var foreign = regexp.MustCompile(`^(gh api repos/|codex --|claude plugin |grok plugin |/plugin |/agent-bridge:join )`)
 
 var quoted = regexp.MustCompile("`((?:echo 'URL' \\| )?agent-bridge [^`]*)`")
 
@@ -36,6 +38,17 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 				for _, m := range quoted.FindAllStringSubmatch(body, -1) {
 					commands = append(commands, m[1])
 				}
+			case text.Kind == "file" && strings.HasPrefix(body, "[{"):
+				t.Run(topic.Topic, func(t *testing.T) {
+					b := newBox(t)
+					b.configure("{}")
+					must(os.WriteFile(filepath.Join(b.home, "clients.json"), []byte(body), 0o600))
+					b.ok("who")
+				})
+			case text.Kind == "file":
+				if !strings.Contains(body, "[sandbox_workspace_write]\nwritable_roots = [\"/") {
+					t.Errorf("%s: nobody checks this file: %s", topic.Topic, body)
+				}
 			case strings.HasPrefix(body, "agent-bridge "):
 				commands = []string{body}
 			case !foreign.MatchString(body):
@@ -51,7 +64,7 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 					used["wake "+words[2]] = true
 				}
 			}
-			t.Run(topic.Topic, func(t *testing.T) { runGuide(newBox(t), text.Kind == "say", commands) })
+			t.Run(topic.Topic, func(t *testing.T) { runGuide(newBox(t), topic.Topic, text.Kind == "say", commands) })
 		}
 	}
 	for _, c := range []string{"join", "leave", "remove", "who", "send", "reply", "inbox", "read", "ack", "thread", "watch", "ui", "export", "version",
@@ -63,8 +76,9 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 }
 
 // runGuide runs the commands of one text one after the other. What the owner says to an agent runs inside
-// of a client, the rest in a plain terminal. The wake URL is one of the test.
-func runGuide(b box, agent bool, commands []string) {
+// of a client, the rest in a plain terminal. The wake URL is one of the test. On the page of Codex a
+// command takes its place, which does nothing here.
+func runGuide(b box, topic string, agent bool, commands []string) {
 	b.t.Helper()
 	b.member("launch-bot")
 	var s *service
@@ -89,6 +103,9 @@ func runGuide(b box, agent bool, commands []string) {
 			if agent {
 				args = inClaude("c1", args...)
 			}
+			if topic == "codex" && strings.Contains(line, "wake set") {
+				args[2] += " --yes"
+			}
 			cmd := b.command(args[0], args[1:]...)
 			if words[1] == "wake" && words[2] == "set" && !strings.Contains(line, "--bearer") {
 				cmd.Stdin = strings.NewReader(hookSecret)
@@ -106,7 +123,11 @@ func runGuide(b box, agent bool, commands []string) {
 	}
 	if s != nil && !agent {
 		// The bot did its part. Only the first confirmation comes from the guide.
-		run("echo 'URL' | agent-bridge wake propose --as marketing-bot")
+		if topic == "codex" {
+			run("agent-bridge wake propose --as marketing-bot --command true")
+		} else {
+			run("echo 'URL' | agent-bridge wake propose --as marketing-bot")
+		}
 		if c := commands[0]; !strings.Contains(c, "wake set") || strings.Contains(c, "--bearer") {
 			run("agent-bridge wake set marketing-bot --as owner")
 		}

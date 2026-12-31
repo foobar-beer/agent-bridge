@@ -20,6 +20,7 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/foobar-beer/agent-bridge/internal/app"
+	"github.com/foobar-beer/agent-bridge/internal/proc"
 	"github.com/foobar-beer/agent-bridge/internal/store"
 	"github.com/foobar-beer/agent-bridge/internal/text"
 	"github.com/foobar-beer/agent-bridge/internal/wake"
@@ -29,6 +30,9 @@ const (
 	// pingWait is how long a sender waits to hear what became of a ping. The ping itself goes on in a
 	// process of its own.
 	pingWait = time.Second
+	// In a sandbox that process ends with the sender. Cut off in the middle it would keep the others from
+	// trying for a while, so the sender waits longer.
+	sandboxWait = 5 * time.Second
 	// A process that keeps running and reaches no network tries again after missFirst. The time doubles
 	// up to missLongest.
 	missFirst   = 15 * time.Second
@@ -488,7 +492,7 @@ func startAgain(home string, args ...string) (<-chan error, error) {
 }
 
 // ping starts the pings that are due and says what became of those for the members. It waits only
-// when one of them is on its way and never longer than pingWait.
+// when one of them is on its way and never longer than pingWait, or sandboxWait in a sandbox.
 func (c *call) ping(ctx context.Context, members []string, since time.Time) []store.Ping {
 	// The message is stored. A failure here must not look like a failure to send.
 	due, err := c.store.PingsDue(ctx)
@@ -496,7 +500,11 @@ func (c *call) ping(ctx context.Context, members []string, since time.Time) []st
 	if err == nil && len(due) > 0 {
 		_, broken = c.Start(c.home, "wake", "run")
 	}
-	for deadline := time.Now().Add(pingWait); ; time.Sleep(40 * time.Millisecond) {
+	wait := pingWait
+	if proc.Sandboxed() {
+		wait = sandboxWait
+	}
+	for deadline := time.Now().Add(wait); ; time.Sleep(40 * time.Millisecond) {
 		list, err := c.store.Pings(ctx, members, since)
 		if err != nil {
 			return nil
