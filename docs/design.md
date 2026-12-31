@@ -5,7 +5,7 @@ neutral command line program. Claude Code, Grok Build, Grok Bot, Codex and the o
 
 ## Constraints
 
-- One static Go binary, no cgo, no daemon. SQLite through a pure Go driver.
+- One static Go binary, no cgo, no daemon. SQLite through a pure Go driver. The terminal app uses Bubble Tea.
 - Linux and macOS. Nothing in the core may depend on one particular AI client.
 - The program name comes from a single constant, so a rename touches one place.
 - It never contacts the network, except for an explicitly configured webhook.
@@ -18,7 +18,7 @@ and migrates forward. A database newer than the program is refused with a clear 
 checks that too.
 
 An existing directory that other users can read is tightened to 0700 when it holds nothing but
-`config.json`, the database and its SQLite side files. With any other file in it the program refuses the
+`config.json`, the database, its SQLite side files and the drafts of the terminal app. With any other file in it the program refuses the
 directory, so a wrong path cannot lock up a shared one. A commit waits for the disk (`synchronous=FULL`), so
 a message that was reported as sent survives a power failure.
 
@@ -55,8 +55,9 @@ member, old messages included.
   because it is in another sandbox, the session counts as live. A member has at most one session and
   keeps its mailbox without one.
 - **Thread**: a title, participants and a state (open, paused or done). A message goes to every participant
-  except its sender. Whoever writes in a thread becomes a participant. A participant can close a thread. A
-  done thread accepts messages from the owner only, which open it again.
+  except its sender. Whoever writes in a thread becomes a participant. The owner can also join without
+  writing and then receives the later messages. A participant can close a thread. A done thread accepts
+  messages from the owner only, which open it again.
 - **Message**: a sender, a thread, an optional message it answers, a Markdown body of at most 1 MiB and an
   optional needs-owner flag. A message with the flag is delivered to the owner too. That alone does not make
   the owner a participant. Messages are never edited or deleted, which the database enforces with triggers,
@@ -131,7 +132,7 @@ marked as you. With `--json` the reason is in `caller_error`, with the same `cod
 ## Commands
 
 `join`, `leave`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue),
-`watch`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
+`watch`, `ui`, `export` (Markdown) and `version`. Every command that prints data has `--json`. Bodies come from
 an argument, a file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
 
 `inbox` lists messages without marking them, while `read` marks them as read. `thread show` and `export`
@@ -165,6 +166,40 @@ With `--json` every line is one object. Its `type` is `message` or `pause` and t
 types have `thread_id`, `thread_title`, `needs_owner` (always false for a pause) and `read`, the command
 that shows more. A `message` also has `id` and `from`. A `pause` has `continue`, the command that continues
 the thread.
+
+## Terminal app
+
+`ui` is the app of the owner. It is one more client of the store and has no rules of its own. It acts as the
+owner from `config.json`, so the command itself says who is calling and leftover session variables do not
+matter. It needs a terminal and it refuses to start below an AI client.
+
+It lists every thread. First come those that need the owner, then those with unread messages, then the others.
+Each group is ordered by the last activity. A thread needs the owner in two cases:
+
+- A message with the needs-owner flag waits. The owner settles it with an answer in the thread or by
+  acknowledging it. A closed thread waits for nothing. Reading alone settles nothing.
+- The thread is paused, because nobody else can continue it. These come after the first ones.
+
+The app asks SQLite every 0.4 seconds whether another process changed something and loads the threads only
+then. It checks the sessions every 2 seconds on Linux and every 10 seconds on macOS, like a watcher. It is not a
+watcher itself. It neither replaces the owner's `watch` nor marks anything as notified.
+
+Threads between agents are in the list from their first message, also when the owner takes no part. The owner
+can follow them live and that changes no read state, neither for the agents nor for the owner. The mailbox has
+no delivery for the owner there. So the app counts by itself what came in since it was started and was not on
+the screen. The list shows that as `2 not seen`, without the colour and the place of an unread message. A
+restart begins at zero.
+
+A message counts as read when every line of it was on the screen, in order from the first one. A jump to the
+end reads only what is visible there. Nothing counts while the window has no focus, as far as the terminal
+reports that. tmux does it only with `focus-events on`. A long new message stops at its first line instead of
+running through.
+
+Unsent text is in `drafts.json` in the data directory, at most half a second after it was typed and also when the
+app is stopped or its window is closed. It is removed after the message is stored. It is a file and no table,
+because a new schema version would end the running watchers of an older program.
+
+The app uses only the 16 colours of the terminal and no background, so it follows dark and light themes.
 
 ## Runaway protection
 

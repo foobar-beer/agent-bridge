@@ -17,6 +17,7 @@ import (
 	"github.com/foobar-beer/agent-bridge/internal/identity"
 	"github.com/foobar-beer/agent-bridge/internal/proc"
 	"github.com/foobar-beer/agent-bridge/internal/store"
+	"github.com/foobar-beer/agent-bridge/internal/text"
 )
 
 // The exit codes. They are documented in the help and in docs/design.md and stay stable.
@@ -191,7 +192,7 @@ func (c *call) fail(cmd command, err error) int {
 		writeJSON(c.Stderr, map[string]any{"error": errorObject{kind, message}})
 		return code
 	}
-	fmt.Fprintf(c.Stderr, "%s: %s\n", strings.TrimSpace(app.Name+" "+cmd.name), display(message))
+	fmt.Fprintf(c.Stderr, "%s: %s\n", strings.TrimSpace(app.Name+" "+cmd.name), text.Clean(message))
 	switch {
 	case kind == "usage":
 		fmt.Fprintf(c.Stderr, "Usage: %s %s\n", app.Name, cmd.usage)

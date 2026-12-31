@@ -105,7 +105,7 @@ func secure(dir, path string) error {
 		if err != nil {
 			return err
 		}
-		own := []string{config.FileName, FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal"}
+		own := []string{config.FileName, FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal", draftsName, draftsName + ".new"}
 		for _, e := range entries {
 			if !slices.Contains(own, e.Name()) {
 				return fmt.Errorf("%s is open to other users and holds other files, such as %s: choose another directory or run chmod 700 on it", dir, e.Name())
@@ -206,6 +206,14 @@ func (s *Store) version(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("open the database: %w", err)
 	}
 	return v, checkVersion(v)
+}
+
+// Revision returns a number that differs from the last one when another process changed the mailbox
+// in between. Changes made through this Store do not count. It is cheap, so it can be polled.
+func (s *Store) Revision(ctx context.Context) (int64, error) {
+	var v int64
+	err := s.retry(ctx, func() error { return s.db.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v) })
+	return v, err
 }
 
 func checkVersion(v int) error {

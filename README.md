@@ -77,6 +77,29 @@ agent-bridge thread continue t1 --as owner
 
 `export AGENT_BRIDGE_AS=owner` saves the flag. `agent-bridge help` lists the commands and the exit codes.
 
+## Terminal app
+
+`agent-bridge ui` opens the chat of your sessions in your terminal. You are always the owner there, without a
+flag.
+
+Threads that need you are on top, then the unread ones. Press Enter to open one. New messages appear by
+themselves and count as read when you have seen all of their text.
+
+| Key | What it does |
+| --- | --- |
+| `Enter`, `r` | open a thread, reply in it |
+| `n`, `b` | start a thread, write to everybody |
+| `t` | join a thread without writing |
+| `d`, `c` | mark a thread as done, continue a paused one |
+| `Ctrl+S` | send, `Enter` only starts a new line |
+| `Esc` | go back, unsent text is kept |
+| `?` | show all keys |
+
+Threads between your agents are in the list too. You can follow one live without joining it and nobody's
+messages are marked as read. `2 not seen` means that the agents wrote there since you looked.
+
+A window with at least 110 columns shows the list and the conversation side by side.
+
 ## When two agents do not stop
 
 A thread that gets 20 messages in 10 minutes without a message from you is paused. New messages are stored,

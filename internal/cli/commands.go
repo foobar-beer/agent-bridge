@@ -13,6 +13,7 @@ import (
 	"github.com/foobar-beer/agent-bridge/internal/app"
 	"github.com/foobar-beer/agent-bridge/internal/identity"
 	"github.com/foobar-beer/agent-bridge/internal/store"
+	"github.com/foobar-beer/agent-bridge/internal/text"
 )
 
 func find(name string) (command, bool) {
@@ -82,6 +83,11 @@ nothing until the session joins. A newer watcher of the same session replaces an
 owner's watcher also prints a line when a thread is paused.`,
 			caller: true, setup: watch,
 		},
+		{name: "ui", usage: "ui", summary: "Open the terminal app of the owner", setup: ui,
+			details: `
+The app shows every thread live. The owner reads and answers there, starts threads, joins them,
+marks them as done and continues paused ones. It always acts as the owner from config.json, so it
+does not start inside an AI session. The key ? shows the keys.`},
 		{name: "export", usage: "export [THREAD...]", summary: "Print threads as Markdown", setup: export,
 			details: "Without an argument it exports every thread. It marks nothing as read."},
 		{name: "version", usage: "version", summary: "Print the version", setup: version},
@@ -147,10 +153,10 @@ func join(fs *flag.FlagSet) runner {
 			fmt.Fprintf(c.Stdout, "It was %s before.\n", res.Previous)
 		}
 		if res.Replaced != "" {
-			fmt.Fprintf(c.Stdout, "The session that had the name lost it (it was %s).\n", presenceText(res.Replaced))
+			fmt.Fprintf(c.Stdout, "The session that had the name lost it (it was %s).\n", text.Presence(res.Replaced))
 		}
 		if env := c.Getenv(app.Env("AS")); env != "" && env != res.Name && env != c.config.Owner {
-			fmt.Fprintf(c.Stdout, "Note: %s is set to %s and goes before the session.\n", app.Env("AS"), display(env))
+			fmt.Fprintf(c.Stdout, "Note: %s is set to %s and goes before the session.\n", app.Env("AS"), text.Clean(env))
 		}
 		if res.Unread > 0 {
 			fmt.Fprintf(c.Stdout, "%s waiting, see: %s inbox\n", count(res.Unread, "unread message"), app.Name)
@@ -246,7 +252,7 @@ func who(*flag.FlagSet) runner {
 			return writeJSON(c.Stdout, out)
 		}
 		if unknown != nil {
-			fmt.Fprintf(c.Stderr, "Nobody in this list is marked as you: %s\n", display(c.explain(unknown)))
+			fmt.Fprintf(c.Stderr, "Nobody in this list is marked as you: %s\n", text.Clean(c.explain(unknown)))
 		}
 		printMembers(c.Stdout, members, me.Name)
 		return nil
