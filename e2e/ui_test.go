@@ -78,9 +78,11 @@ func (p *pane) shows(text string) time.Duration {
 // modes describes the state of the terminal that a program can leave behind.
 func (p *pane) modes() string {
 	p.t.Helper()
-	p.press("clear; stty -a; echo END", "Enter")
-	p.shows("\nEND")
-	settings, _, _ := strings.Cut(p.screen(), "\nEND")
+	// The end of an earlier answer can still be on the screen, so every question has its own.
+	end := fmt.Sprintf("END%d", time.Now().UnixNano())
+	p.press("clear; stty -a; echo "+end, "Enter")
+	p.shows("\n" + end)
+	settings, _, _ := strings.Cut(p.screen(), "\n"+end)
 	return settings + "\n" +
 		p.tmux("display-message", "-p", "-t", "ui", "alternate=#{alternate_on} cursor=#{cursor_flag} keypad=#{keypad_flag} keys=#{keypad_cursor_flag} mouse=#{mouse_any_flag} wrap=#{wrap_flag}")
 }
