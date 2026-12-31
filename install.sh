@@ -58,7 +58,7 @@ https() {
 
 missing() {
 	if [ -n "$tag" ]; then
-		echo "there is no release $tag"
+		echo "there is no release $tag with a checksums.txt"
 	else
 		echo "there is no release yet or only a pre-release, which needs --version"
 	fi

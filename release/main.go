@@ -87,19 +87,30 @@ func build(tag, platform, out string) (string, error) {
 	}
 	defer os.RemoveAll(tmp)
 	binary := filepath.Join(tmp, app.Name)
-	goos, goarch, _ := strings.Cut(platform, "-")
 	cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=true",
 		"-ldflags", "-s -w -X "+module+"/internal/app.Version="+tag, "-o", binary, module)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch, "GOFLAGS=")
+	cmd.Env = buildEnv(platform)
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		return "", err
 	}
-	root, err := output("go", "list", "-m", "-f", "{{.Dir}}")
+	packages, err := linkedPackages(platform)
 	if err != nil {
 		return "", err
 	}
-	commit, err := output("git", "-C", root, "log", "-1", "--format=%ct")
+	text, err := licences(app.Name+" "+tag+" for "+platform, packages)
+	if err != nil {
+		return "", err
+	}
+	thirdParty := filepath.Join(tmp, licencesName)
+	if err := os.WriteFile(thirdParty, []byte(text), 0o644); err != nil {
+		return "", err
+	}
+	root, err := output(nil, "go", "list", "-m", "-f", "{{.Dir}}")
+	if err != nil {
+		return "", err
+	}
+	commit, err := output(nil, "git", "-C", root, "log", "-1", "--format=%ct")
 	if err != nil {
 		return "", err
 	}
@@ -114,15 +125,23 @@ func build(tag, platform, out string) (string, error) {
 	}
 	defer f.Close()
 	hash := sha256.New()
-	files := []string{binary, filepath.Join(root, "LICENSE"), filepath.Join(root, "README.md")}
+	files := []string{binary, filepath.Join(root, "LICENSE"), thirdParty, filepath.Join(root, "README.md")}
 	if err := pack(io.MultiWriter(f, hash), baseName(tag, platform), time.Unix(seconds, 0), files); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil)), f.Close()
 }
 
-func output(name string, args ...string) (string, error) {
-	out, err := exec.Command(name, args...).Output()
+// buildEnv is the environment of every go command that has to see the program as it is built.
+func buildEnv(platform string) []string {
+	goos, goarch, _ := strings.Cut(platform, "-")
+	return append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch, "GOFLAGS=")
+}
+
+func output(env []string, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Env = env
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}

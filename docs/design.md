@@ -394,9 +394,9 @@ This is not covered:
 
 - When nobody sends anything, no watcher runs and the app is closed, a missed ping and a repetition stay out. So the
   member should still check its inbox on its own now and then. `wake run` can also be started by a timer.
-- The first version with pings knows no commands and no notifications. While its watcher or app still runs, it leaves
+- Version 0.3.0 knows pings, but no commands and no notifications. While its watcher or app still runs, it leaves
   both alone and a newer program has to do them.
-- Programs of version 0.1.0 know no pings. Their messages cause one as soon as a newer program notices them. An
+- Programs of version 0.1.0 and 0.2.0 know no pings. Their messages cause one as soon as a newer program notices them. An
   `inbox` with such a program does not count as a look.
 - When a process is killed after it sent a ping and before it stored that, the member gets a second one.
 - An accepted ping says that the service took it. Whether the member woke up shows only when it looks.
@@ -415,7 +415,7 @@ the state of its ping. The file has mode 0600 and the directory 0700. When other
 is not used and the message names the `chmod` that helps. No output contains the secret or more of the URL than its
 host. They are files and no table, because a new schema version would end the running watchers of an older program.
 
-A proposed command is in `wake/NAME.proposal`. The first version with pings would drop it from the other file, because
+A proposed command is in `wake/NAME.proposal`. Version 0.3.0 would drop it from the other file, because
 it writes back only what it knows. A confirmed command is in `NAME.json`. That version refuses to use such a file and
 never writes it.
 
@@ -456,7 +456,7 @@ This is not covered:
 - A sender in a sandbox can see the address of the bus, but the connection is refused. In a PID namespace of its own
   the program does not even try. The notification waits for the next process outside. When no watcher runs, the app
   is closed and nobody else sends, that can be long.
-- Versions before this one show nothing and catch up on nothing.
+- Versions up to 0.3.0 show nothing and catch up on nothing.
 - The app counts as seen while its window has the focus, also when nobody sits there. A terminal that does not
   report the focus gives a notification too many. That is also so until the window gets the focus for the first time
   after the start.

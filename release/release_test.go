@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"debug/buildinfo"
 	"io"
 	"maps"
 	"os"
@@ -38,13 +39,112 @@ func TestTheArchiveHoldsTheProgramWithItsTag(t *testing.T) {
 	archive := filepath.Join(first, "agent-bridge-"+tag+"-"+host+".tar.gz")
 	files := untar(t, archive, first)
 	dir := "agent-bridge-" + tag + "-" + host + "/"
-	want := map[string]os.FileMode{dir + "agent-bridge": 0o755, dir + "LICENSE": 0o644, dir + "README.md": 0o644}
+	want := map[string]os.FileMode{dir + "agent-bridge": 0o755, dir + "LICENSE": 0o644, dir + "LICENSE-THIRD-PARTY.txt": 0o644, dir + "README.md": 0o644}
 	if !maps.Equal(files, want) {
 		t.Errorf("the archive has %v, want %v", files, want)
 	}
 	out, err := exec.Command(filepath.Join(first, dir, "agent-bridge"), "version").CombinedOutput()
 	if string(out) != "agent-bridge "+tag+"\n" {
 		t.Errorf("version printed %q, %v", out, err)
+	}
+
+	// The program itself says what was linked into it.
+	info, err := buildinfo.ReadFile(filepath.Join(first, dir, "agent-bridge"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	modules := []string{"Go standard library " + info.GoVersion}
+	for _, m := range info.Deps {
+		modules = append(modules, m.Path+" "+m.Version)
+	}
+	text, err := os.ReadFile(filepath.Join(first, dir, "LICENSE-THIRD-PARTY.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	for _, section := range strings.Split(string(text), "\n"+strings.Repeat("=", 100)+"\n")[1:] {
+		name, _, _ := strings.Cut(section, "\n")
+		listed = append(listed, name)
+	}
+	slices.Sort(modules)
+	modules = append(modules, "Unicode data")
+	if !slices.Equal(listed, modules) {
+		t.Errorf("there are licences for\n%s\nand the program contains\n%s", strings.Join(listed, "\n"), strings.Join(modules, "\n"))
+	}
+}
+
+func TestEveryPlatformHasAllLicences(t *testing.T) {
+	t.Parallel()
+	for _, p := range platforms {
+		packages, err := linkedPackages(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := licences("", packages)
+		if err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+		for _, want := range []string{"\nmodernc.org/sqlite v", "Copyright 2009 The Go Authors.", "UNICODE LICENSE V3"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("the licences for %s have no %q", p, want)
+			}
+		}
+	}
+}
+
+func TestLicencesAndNoticesOfAModuleAreCollected(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"LICENSE.txt": "the licence", "NOTICE": "the notice", "license.go": "source", "README.md": "readme",
+		"copied/COPYING": "another licence", "copied/x.go": "source", "unused/LICENSE": "unused licence",
+	} {
+		write(t, filepath.Join(root, name), text, 0o644)
+	}
+	m := "example.com/m v1.0.0"
+	got, err := licences("The program", []linkedPackage{{m, root, filepath.Join(root, "copied")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "The program contains the software below. Its own licence is in the file LICENSE.\n\n  " + m + "\n\n" +
+		strings.Repeat("=", 100) + "\n" + m + "\n\n---- LICENSE.txt ----\n\nthe licence\n\n---- NOTICE ----\n\nthe notice\n" +
+		"\n---- copied/COPYING ----\n\nanother licence\n"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestTheUnicodeLicenceNamesOnlyLinkedModules(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	write(t, filepath.Join(root, "LICENSE"), "the licence", 0o644)
+	for modules, want := range map[string]string{
+		"example.com/m v1.0.0,github.com/rivo/uniseg v0.4.7": "for the Unicode data in github.com/rivo/uniseg v0.4.7.\n\nUNICODE LICENSE V3\n",
+		"example.com/m v1.0.0":                               "",
+	} {
+		var packages []linkedPackage
+		for m := range strings.SplitSeq(modules, ",") {
+			packages = append(packages, linkedPackage{m, root, root})
+		}
+		text, err := licences("", packages)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" && strings.Contains(strings.ToLower(text), "unicode") || !strings.Contains(text, want) {
+			t.Errorf("%s: want %q in\n%s", modules, want, text)
+		}
+	}
+}
+
+func TestAModuleWithoutALicenceStopsTheBuild(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{"NOTICE": "only a notice", "LICENSE": " \n"} {
+		root := t.TempDir()
+		write(t, filepath.Join(root, name), text, 0o644)
+		_, err := licences("", []linkedPackage{{"example.com/m v1.0.0", root, root}})
+		if err == nil || !strings.Contains(err.Error(), "example.com/m v1.0.0 has no licence") {
+			t.Errorf("with %s %q the error is %v", name, text, err)
+		}
 	}
 }
 
