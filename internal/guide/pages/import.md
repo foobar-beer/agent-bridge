@@ -12,8 +12,10 @@ You can run it again later. Only what is not there yet is added, also a conversa
 
 To go on with an old conversation, write to the agent in a new one. Nobody reads an answer in the old one.
 
-This deletes an imported conversation. The number is in the list of the app:
+To delete an imported conversation, put its number in place of t1. The list of the app shows the number and (imported) after the names. The command first only shows the title of what would go:
 
 ```sh
-agent-bridge thread delete t1 --yes --as OWNER
+agent-bridge thread delete t1 --as OWNER
 ```
+
+When it is the right one, add --yes to do it. What is deleted here cannot be brought back, but the files in the old folder stay.
