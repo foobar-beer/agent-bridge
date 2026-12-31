@@ -242,12 +242,13 @@ func TestACommandNeedsTheOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	s := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), env: map[string]string{"CODEX_THREAD_ID": "x1"}}
+	s := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), env: map[string]string{}}
+	session := "x1"
 	run := func(parent, code int, want string, args ...string) string {
 		t.Helper()
 		s.parent, s.env = parent, map[string]string{}
 		if parent == inCodex {
-			s.env["CODEX_THREAD_ID"] = "x1"
+			s.env["CODEX_THREAD_ID"] = session
 		}
 		got, out, errOut := s.run(args...)
 		if got != code || !strings.Contains(out+errOut, want) {
@@ -287,6 +288,18 @@ func TestACommandNeedsTheOwner(t *testing.T) {
 	run(shell, 2, "cannot be shown", "wake", "set", "helper-bot", "--as", "owner", "--command", "codex", "a\nb")
 	run(inClaude, 0, "The ping of helper-bot is stopped", "join", "helper-bot", "--client", "claude", "--session", "c1", "--take-over")
 	run(shell, 6, "another session has the name", "wake", "test", "helper-bot", "--as", "owner")
+
+	// A new session of Codex takes the name. The command of the one before cannot be confirmed again.
+	session = "x2"
+	run(inCodex, 0, "The ping of helper-bot is stopped", "join", "helper-bot", "--take-over")
+	help := "agent-bridge guide codex --name helper-bot\nOr set one yourself:\n  agent-bridge wake set helper-bot --as owner --command PROGRAM"
+	run(shell, 2, help, "wake", "set", "helper-bot", "--as", "owner")
+	if out := run(shell, 0, help, "wake", "--as", "owner"); strings.Contains(out, "Set it with") {
+		t.Errorf("the owner is told to confirm what nobody proposed:\n%s", out)
+	}
+	run(inCodex, 0, "--thread x2", append([]string{"wake", "propose"}, queue...)...)
+	run(shell, 0, "Set it with: agent-bridge wake set helper-bot --as owner", "wake", "--as", "owner")
+	run(shell, 0, "--thread x2", "wake", "set", "helper-bot", "--yes", "--as", "owner")
 	run(shell, 0, "", "join", "plain-bot", "--no-session")
 	run(shell, 6, "has to join first", "wake", "set", "plain-bot", "--as", "owner", "--command", "codex", "{session}")
 }

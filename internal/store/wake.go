@@ -818,6 +818,12 @@ type PingInfo struct {
 	Error string `json:"error,omitempty"`
 }
 
+// NeedsProposal says that the command of a member woke the session before and that the new session has not
+// proposed one yet. The owner cannot just confirm it again, because it names the old session.
+func (p PingInfo) NeedsProposal() bool {
+	return p.Status == PingStopped && p.Type == wake.Command && p.Client != "" && p.Proposed == ""
+}
+
 // PingInfos lists every member with its ping for the owner.
 func (s *Store) PingInfos(ctx context.Context, by Member) ([]PingInfo, error) {
 	if !by.Owner {

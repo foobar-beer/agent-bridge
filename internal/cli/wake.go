@@ -252,7 +252,19 @@ func (c *call) setPing(ctx context.Context, owner store.Member, name string, pro
 	if bearer || sign {
 		method.Bearer = bearer
 	}
-	if err == nil && current.Type == wake.Command && method.URL == "" && !newURL && len(in) < 2 {
+	fresh := method.URL == "" && !newURL && len(in) < 2
+	if fresh && err != nil {
+		list, err := c.store.PingInfos(ctx, owner)
+		if err != nil {
+			return err
+		}
+		for _, p := range list {
+			if p.Member == name && p.NeedsProposal() {
+				return usagef("the command of %s belongs to the session that had the name before and the new one has proposed nothing yet.\nNothing was changed. %s", name, c.proposalHint(p))
+			}
+		}
+	}
+	if fresh && err == nil && current.Type == wake.Command {
 		return usagef("%s is woken by this command and proposed nothing new:\n  %s\nNothing was changed. This sets another command:\n  %s --command PROGRAM ...\nThis puts a wake URL in its place:\n  %[3]s --new-url", name, current.Target(), c.wakeCommand("set", name))
 	}
 	known := method.URL != "" && !newURL
@@ -424,11 +436,22 @@ func (c *call) showPings(ctx context.Context, owner store.Member) error {
 	}
 	printPings(c.Stdout, list)
 	for _, p := range list {
-		if p.Proposed != "" || p.Status == store.PingStopped && p.Client != "" {
+		if p.NeedsProposal() {
+			fmt.Fprintf(c.Stdout, "The command of %s belongs to the session before. %s\n", p.Member, c.proposalHint(p))
+		} else if p.Proposed != "" || p.Status == store.PingStopped && p.Client != "" {
 			fmt.Fprintf(c.Stdout, "Set it with: %s\n", c.wakeCommand("set", p.Member))
 		}
 	}
 	return nil
+}
+
+// proposalHint says how a new session gets a command that wakes it, after the one before had one.
+func (c *call) proposalHint(p store.PingInfo) string {
+	topic := "other-agent"
+	if p.Client == "codex" {
+		topic = p.Client
+	}
+	return fmt.Sprintf("Let the new session propose its own. The text for its chat is in:\n  %s guide %s --name %s\nOr set one yourself:\n  %s --command PROGRAM ...", app.Name, topic, p.Member, c.wakeCommand("set", p.Member))
 }
 
 // runPings sends the pings that are due, all at once, so that a slow one does not hold up the others.
