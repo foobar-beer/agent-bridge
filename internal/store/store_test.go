@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -22,6 +21,8 @@ type world struct {
 	clock time.Time
 	alive map[int]bool
 	owner Member
+	// onCheck runs before every process check.
+	onCheck func(Process)
 }
 
 func newWorld(t *testing.T, change func(*config.Config)) *world {
@@ -41,7 +42,15 @@ func (w *world) open(cfg config.Config) *Store {
 	s, err := Open(w.Context(), w.dir, Options{
 		Config: cfg,
 		Now:    func() time.Time { return w.clock },
-		Alive:  func(p Process) bool { return w.alive[p.PID] },
+		Check: func(p Process) Presence {
+			if w.onCheck != nil {
+				w.onCheck(p)
+			}
+			if w.alive[p.PID] {
+				return Live
+			}
+			return Away
+		},
 	})
 	if err != nil {
 		w.Fatal(err)
@@ -176,12 +185,13 @@ func TestJoinRules(t *testing.T) {
 
 func TestNames(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"marketing-bot", "a", "claude-reviewer", "backend-2", "grok-bot", "code-build"} {
+	for _, name := range []string{"marketing-bot", "a", "claude-reviewer", "backend-2", "grok-bot", "code-build", "claude-k8s", "claude-s3", "gpt-e2e", "o3-reviewer",
+		"backend-4o", "gemini-bot", "llama3-tuner"} {
 		if err := CheckName(name); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for _, name := range []string{"", "claude", "grok", "gpt", "codex", "gpt-5", "claude-opus-4", "claude-code", "Writer", "a_b", "a--b",
+	for _, name := range []string{"", "claude", "grok", "gpt", "codex", "gpt-5", "gpt-4o", "gpt-4o-mini", "gpt4o", "o3", "o3-mini", "llama3", "llama-3-70b", "deepseek-r1", "claude-3-7-sonnet-20250219", "claude-opus-4", "claude-code", "Writer", "a_b", "a--b",
 		"-a", "a-", "1a", "a b", "a\n", strings.Repeat("a", 65)} {
 		if CheckName(name) == nil {
 			t.Errorf("%q is accepted", name)
@@ -325,32 +335,39 @@ func TestTheOwnerCanBeRenamed(t *testing.T) {
 	}
 }
 
-func TestAForeignDirectoryIsLeftAlone(t *testing.T) {
+func TestOnlyADirectoryOfItsOwnIsTightened(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	open := func() error {
-		s, err := Open(context.Background(), dir, Options{Config: config.Default(), Now: time.Now})
-		if err == nil {
-			s.Close()
+	own := []string{config.FileName, FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal"}
+	for _, c := range []struct {
+		name  string
+		files []string
+		ok    bool
+	}{
+		{"empty", nil, true},
+		{"the configuration", own[:1], true},
+		{"a mailbox with everything", own, true},
+		{"another file", []string{"notes.txt"}, false},
+		{"a mailbox and another file", append([]string{"notes.txt"}, own...), false},
+		{"a mailbox and a similar name", []string{FileName, FileName + ".old"}, false},
+	} {
+		dir := filepath.Join(t.TempDir(), "data")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
 		}
-		return err
-	}
-	file := filepath.Join(dir, "notes.txt")
-	if err := os.WriteFile(file, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if open() == nil {
-		t.Error("a shared directory with other files is accepted")
-	}
-	os.Remove(file)
-	if err := open(); err != nil {
-		t.Fatal(err)
-	}
-	if info, _ := os.Stat(dir); info.Mode().Perm() != 0o700 {
-		t.Errorf("the directory has mode %o", info.Mode().Perm())
+		for _, f := range c.files {
+			if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := secure(dir, filepath.Join(dir, FileName))
+		info, statErr := os.Stat(dir)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		want := map[bool]os.FileMode{true: 0o700, false: 0o755}[c.ok]
+		if (err == nil) != c.ok || info.Mode().Perm() != want {
+			t.Errorf("%s: error %v and mode %o, want mode %o", c.name, err, info.Mode().Perm(), want)
+		}
 	}
 }
 
@@ -379,23 +396,71 @@ func TestAMigrationRefusesASchemaThatBecameNewer(t *testing.T) {
 	w.same("version", v, newer)
 }
 
-func TestADirectoryWithOnlyTheConfigurationIsUsed(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o755); err != nil {
-		t.Fatal(err)
+// A check can start a program, so no other process may wait for the lock meanwhile.
+func TestProcessesAreCheckedWithoutALock(t *testing.T) {
+	w := newWorld(t, nil)
+	ctx := w.Context()
+	other, err := sql.Open("sqlite", "file:"+filepath.Join(w.dir, FileName)+"?_pragma=busy_timeout(0)&_txlock=immediate")
+	w.check(err)
+	defer other.Close()
+	checks := 0
+	w.onCheck = func(Process) {
+		checks++
+		tx, err := other.BeginTx(ctx, nil)
+		if err != nil {
+			t.Errorf("another process cannot write during a check: %v", err)
+			return
+		}
+		tx.Rollback()
 	}
-	if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
+	join := func(session string, pid int) error {
+		_, err := w.Join(ctx, JoinRequest{Name: "writer", Session: &SessionKey{"claude", session}, Process: Process{PID: pid}})
+		return err
 	}
-	s, err := Open(t.Context(), dir, Options{Config: config.Default(), Now: time.Now})
-	if err != nil {
-		t.Fatal(err)
+	w.alive[20] = true
+	w.check(join("a", 10))
+	w.check(join("b", 20))
+	_, err = w.MemberBySession(ctx, SessionKey{"claude", "b"}, Process{})
+	w.check(err)
+	_, err = w.Members(ctx)
+	w.check(err)
+	w.same("checks", checks, 3)
+}
+
+// The session comes back from a resume between the check and the decision.
+func TestAJoinLooksAgainWhenTheBindingChanged(t *testing.T) {
+	w := newWorld(t, nil)
+	ctx := w.Context()
+	a := SessionKey{"claude", "a"}
+	_, err := w.Join(ctx, JoinRequest{Name: "writer", Session: &a, Process: Process{PID: 10}})
+	w.check(err)
+	w.alive[11] = true
+	second := w.open(config.Default())
+	w.onCheck = func(p Process) {
+		if p.PID == 10 {
+			_, err := second.MemberBySession(ctx, a, Process{PID: 11})
+			w.check(err)
+		}
 	}
-	s.Close()
-	if info, _ := os.Stat(dir); info.Mode().Perm() != 0o700 {
-		t.Errorf("the directory has mode %o", info.Mode().Perm())
+	_, err = w.Join(ctx, JoinRequest{Name: "writer", Session: &SessionKey{"claude", "b"}, Process: Process{PID: 20}})
+	w.refused(KindNameInUse, err)
+	w.onCheck = nil
+
+	// The same for a caller that does not know its process: the new one is kept.
+	w.alive[12] = true
+	w.onCheck = func(p Process) {
+		if p.PID == 11 {
+			w.onCheck = nil
+			_, err := second.MemberBySession(ctx, a, Process{PID: 12})
+			w.check(err)
+		}
 	}
+	w.alive[11] = false
+	_, err = w.MemberBySession(ctx, a, Process{})
+	w.check(err)
+	var pid int
+	w.check(w.db.QueryRow("SELECT pid FROM sessions").Scan(&pid))
+	w.same("process", pid, 12)
 }
 
 func TestSettingsOfTheConnection(t *testing.T) {

@@ -98,7 +98,7 @@ func TestAnIgnoredOwnerVariableIsExplained(t *testing.T) {
 	b := newBox(t)
 	b.configure(`{"owner": "jane"}`)
 	r := b.run(3, claude, "AGENT_BRIDGE_AS=jane", "--", bridge, "inbox")
-	if !strings.Contains(r.errOut, "AGENT_BRIDGE_AS=jane was ignored") || !strings.Contains(r.errOut, "--as jane") ||
+	if !strings.Contains(r.errOut, "AGENT_BRIDGE_AS=jane was ignored") || strings.Contains(r.errOut, "--as jane") ||
 		strings.Contains(r.errOut, "or with AGENT_BRIDGE_AS") {
 		t.Errorf("the error is %q", r.errOut)
 	}

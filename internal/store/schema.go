@@ -24,6 +24,7 @@ CREATE TABLE sessions (
 ) STRICT;
 
 -- paused_at and done_at are separate, so that closing a paused thread does not wake anybody.
+-- pauses counts them, so that a watcher can tell a new pause from the one it announced.
 -- limit_from is the last message that does not count towards the pause any more.
 CREATE TABLE threads (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -31,6 +32,7 @@ CREATE TABLE threads (
 	created_by INTEGER NOT NULL REFERENCES members (id),
 	created_at INTEGER NOT NULL,
 	paused_at  INTEGER,
+	pauses     INTEGER NOT NULL DEFAULT 0,
 	done_at    INTEGER,
 	limit_from INTEGER NOT NULL DEFAULT 0
 ) STRICT;

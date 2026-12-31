@@ -24,6 +24,13 @@ func (t processes) Lookup(pid int) (proc.Process, error) {
 
 func (t processes) Ancestry(pid int) []proc.Process { return proc.Walk(t.Lookup, pid) }
 
+func (t processes) Check(pid int, start string) proc.Status {
+	if _, ok := t[pid]; ok {
+		return proc.Running
+	}
+	return proc.Ended
+}
+
 func (t processes) PollInterval() time.Duration { return time.Second }
 
 const (
@@ -133,9 +140,16 @@ func TestJoinNeedsASessionOrAReason(t *testing.T) {
 			if code, _, _ := s.run("inbox", "--as", "helper"); code != 4 {
 				t.Errorf("the refused join created the member, exit code %d", code)
 			}
+			if strings.Contains(failure.Message, ", so ") {
+				t.Errorf("the message piles up reasons: %q", failure.Message)
+			}
 			// The named command works and the mailbox can be used as described.
 			_, command, _ := strings.Cut(failure.Message, "run: ")
-			if command != "agent-bridge join helper --no-session" {
+			want := "agent-bridge join helper --no-session"
+			if c.parent == inGrokBot {
+				want = "agent-bridge join helper --client grok-bot --session helper"
+			}
+			if command != want {
 				t.Fatalf("the command is %q", command)
 			}
 			if code, _, errOut := s.run(strings.Fields(command)[1:]...); code != 0 {
@@ -154,8 +168,24 @@ func TestJoinNeedsASessionOrAReason(t *testing.T) {
 	if code, _, _ := s.run("join", "helper", "--no-session", "--client", "x", "--session", "y"); code != 2 {
 		t.Errorf("--no-session with a session: exit code %d", code)
 	}
-	if _, _, errOut := s.run("join", "helper", "--take-over"); !strings.HasSuffix(errOut, "run: agent-bridge join helper --no-session --take-over\n") {
-		t.Errorf("with --take-over the error is %q", errOut)
+	for parent, want := range map[int]string{
+		inGrokBot: "run: agent-bridge join helper --client grok-bot --session helper --take-over\n",
+		inClaude:  "run: agent-bridge join helper --no-session --take-over\n",
+	} {
+		s.parent = parent
+		if _, _, errOut := s.run("join", "helper", "--take-over"); !strings.HasSuffix(errOut, want) {
+			t.Errorf("with --take-over the error is %q", errOut)
+		}
+	}
+
+	// The rule for Grok Bot protects the name.
+	s.parent = inGrokBot
+	if code, _, errOut := s.run("join", "helper", "--client", "grok-bot", "--session", "helper"); code != 0 {
+		t.Fatal(errOut)
+	}
+	s.parent, s.env = inClaude, map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"}
+	if code, _, _ := s.run("join", "helper"); code != 5 {
+		t.Errorf("another session takes the name of Grok Bot, exit code %d", code)
 	}
 }
 
@@ -198,7 +228,87 @@ func TestWhoSaysThatTheCallerIsNotKnown(t *testing.T) {
 	}
 }
 
+// The command that continues a thread is the owner's. An agent that gets it served could run it.
+func TestOnlyAPlainTerminalGetsTheContinueCommand(t *testing.T) {
+	const command = "agent-bridge thread continue t1 --as jane"
+	home := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(`{"owner": "jane", "pause": {"messages": 1}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"join", "alpha", "--no-session"}, {"join", "beta", "--no-session"},
+		{"send", "--as", "alpha", "--to", "beta", "--title", "Loop", "x"},
+	} {
+		if code, _, errOut := (terminal{t: t, home: home, parent: shell}).run(args...); code != 0 {
+			t.Fatal(errOut)
+		}
+	}
+	type output struct{ Continue, Note string }
+	for _, c := range []struct {
+		name   string
+		parent int
+		env    map[string]string
+		served bool
+	}{
+		{"a plain terminal", shell, nil, true},
+		{"claude", inClaude, map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"}, false},
+		{"grok-bot", inGrokBot, nil, false},
+		{"claude with the owner's variable", inClaude, map[string]string{"AGENT_BRIDGE_AS": "jane"}, false},
+		{"a sandbox that hides the client", shell, map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"}, false},
+		{"a sandbox that hides everything", 0, nil, false},
+	} {
+		s := terminal{t: t, home: home, parent: c.parent, env: c.env}
+		_, text, _ := s.run("thread", "show", "t1")
+		_, raw, _ := s.run("thread", "show", "t1", "--json")
+		got := decode[output](t, raw)
+		if c.served {
+			if !strings.Contains(text, "Continue it with: "+command+"\n") || got != (output{Continue: command}) {
+				t.Errorf("%s: %+v and\n%s", c.name, got, text)
+			}
+			continue
+		}
+		if !strings.Contains(text, "only the owner can continue it") || got != (output{Note: ownerOnly}) {
+			t.Errorf("%s: %+v and\n%s", c.name, got, text)
+		}
+		for _, args := range [][]string{
+			{"thread", "show", "t1"}, {"thread", "show", "t1", "--json"}, {"thread", "list", "--all"}, {"thread", "continue", "t1"},
+			{"inbox", "--as", "beta"}, {"read", "m1", "--as", "beta"}, {"export"}, {"who"},
+			{"send", "--as", "alpha", "--thread", "t1", "x"}, {"thread", "continue", "t1", "--as", "alpha"},
+		} {
+			_, out, errOut := s.run(args...)
+			if strings.Contains(out+errOut, "--as jane") {
+				t.Errorf("%s: %q hands out the owner's command: %s%s", c.name, args, out, errOut)
+			}
+		}
+	}
+}
+
+// A sandbox can hide the client, but the variable of the session is still there.
+func TestTheOwnerVariableNeedsAPlainTerminal(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "data")
+	for _, c := range []struct {
+		name   string
+		parent int
+		env    map[string]string
+		code   int
+	}{
+		{"a plain terminal", shell, map[string]string{"AGENT_BRIDGE_AS": "owner"}, 0},
+		{"a session variable without a client", shell, map[string]string{"AGENT_BRIDGE_AS": "owner", "CLAUDE_CODE_SESSION_ID": "c1"}, 3},
+		{"no visible parent", 0, map[string]string{"AGENT_BRIDGE_AS": "owner"}, 3},
+	} {
+		if code, _, errOut := (terminal{t: t, home: home, parent: c.parent, env: c.env}).run("inbox"); code != c.code {
+			t.Errorf("%s: exit code %d, want %d: %s", c.name, code, c.code, errOut)
+		}
+	}
+}
+
 func TestHelpFitsATerminal(t *testing.T) {
+	if help := commands()[0].details; !strings.Contains(help, "started from an AI session keeps a variable") {
+		t.Errorf("help join does not mention leftover variables:\n%s", help)
+	}
 	for _, cmd := range commands() {
 		for _, line := range strings.Split(cmd.details, "\n") {
 			if len(line) > 100 {

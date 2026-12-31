@@ -48,10 +48,8 @@ func watch(*flag.FlagSet) runner {
 
 		ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
-		self, err := c.Table.Lookup(c.PID)
-		if err != nil {
-			return fmt.Errorf("look up the own process: %w", err)
-		}
+		// In a sandbox that hides its processes the watcher stays without a known process.
+		self, _ := c.Table.Lookup(c.PID)
 		run, err := c.store.StartWatch(ctx, target, process(self))
 		if err != nil {
 			return err
@@ -101,7 +99,7 @@ func (c *call) follow(ctx context.Context, run *store.Watch, w caller) error {
 		case <-poll.C:
 		}
 		if time.Since(checked) >= c.Table.PollInterval() {
-			if client.PID != 0 && !proc.Alive(c.Table, client.PID, client.Start) {
+			if client.PID != 0 && c.Table.Check(client.PID, client.Start) == proc.Ended {
 				return nil
 			}
 			checked = time.Now()

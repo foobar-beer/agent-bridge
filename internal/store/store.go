@@ -40,8 +40,9 @@ type Options struct {
 	Config config.Config
 	// Now is the clock.
 	Now func() time.Time
-	// Alive reports whether a process still runs.
-	Alive func(Process) bool
+	// Check says whether a process runs: Live, Away or Unknown. It can be slow, so the store never
+	// calls it while it holds a lock.
+	Check func(Process) Presence
 }
 
 // Store is an open mailbox. It uses a single connection and is safe for concurrent use.
@@ -99,14 +100,15 @@ func secure(dir, path string) error {
 	}
 	if info.Mode().Perm()&0o077 != 0 {
 		// Never tighten a directory that is used for something else, such as /tmp.
-		_, dbErr := os.Stat(path)
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return err
 		}
-		foreign := slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() != config.FileName })
-		if dbErr != nil && foreign {
-			return fmt.Errorf("%s is open to other users and holds other files: choose an empty directory or run chmod 700 on it", dir)
+		own := []string{config.FileName, FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal"}
+		for _, e := range entries {
+			if !slices.Contains(own, e.Name()) {
+				return fmt.Errorf("%s is open to other users and holds other files, such as %s: choose another directory or run chmod 700 on it", dir, e.Name())
+			}
 		}
 		if err := os.Chmod(dir, 0o700); err != nil {
 			return err
@@ -222,6 +224,35 @@ type querier interface {
 // write runs fn in a transaction that holds the write lock from its start.
 func (s *Store) write(ctx context.Context, fn func(*sql.Tx) error) error {
 	return s.transact(ctx, nil, fn)
+}
+
+var errNotChecked = errors.New("a process has to be checked first")
+
+// writeChecked is write for a decision that depends on running processes. Checking one can start a
+// program, which must not happen while other processes wait for the lock. So the first question for a
+// process ends the transaction, the check runs outside and fn starts again. Because fn reads the
+// binding again, a session that changed in the meantime leads to a new question.
+func (s *Store) writeChecked(ctx context.Context, fn func(tx *sql.Tx, presence func(Process) (Presence, error)) error) error {
+	known := map[Process]Presence{}
+	for {
+		var open Process
+		err := s.write(ctx, func(tx *sql.Tx) error {
+			return fn(tx, func(p Process) (Presence, error) {
+				if p.PID == 0 {
+					return Unknown, nil
+				}
+				if v, ok := known[p]; ok {
+					return v, nil
+				}
+				open = p
+				return "", errNotChecked
+			})
+		})
+		if !errors.Is(err, errNotChecked) {
+			return err
+		}
+		known[open] = s.presence(open)
+	}
 }
 
 // read runs fn on one consistent state of the database.

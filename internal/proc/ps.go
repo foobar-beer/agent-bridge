@@ -38,6 +38,9 @@ func (ps) Lookup(pid int) (Process, error) {
 	return parsePS(lines[0])
 }
 
+// Check needs no namespace, because macOS has none.
+func (t ps) Check(pid int, start string) Status { return check(t.Lookup, pid, start) }
+
 // Ancestry starts ps twice, however long the chain is.
 func (ps) Ancestry(pid int) []Process {
 	lines, err := runPS(append(slices.Clone(columns), "-A")...)

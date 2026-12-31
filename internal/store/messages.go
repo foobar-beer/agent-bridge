@@ -172,7 +172,7 @@ func (s *Store) applyLimit(ctx context.Context, tx *sql.Tx, t Thread, from Membe
 	if err != nil || count < limit.Messages {
 		return ThreadOpen, err
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE threads SET paused_at = ? WHERE id = ?", now, t.ID)
+	_, err = tx.ExecContext(ctx, "UPDATE threads SET paused_at = ?, pauses = pauses + 1 WHERE id = ?", now, t.ID)
 	return ThreadPaused, err
 }
 

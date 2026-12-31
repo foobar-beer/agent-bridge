@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/foobar-beer/agent-bridge/internal/proc"
@@ -20,8 +21,10 @@ type UnknownError struct {
 	// NoSession is true when nothing points to an AI session. Otherwise there may be one that could
 	// not be determined.
 	NoSession bool
-	// Client is a client that should have published its session id and did not.
+	// Client is the client whose session id is missing.
 	Client string
+	// Unpublished is true when that client never tells its session id.
+	Unpublished bool
 }
 
 func (e *UnknownError) Error() string { return e.Reason }
@@ -36,7 +39,11 @@ type Resolver struct {
 
 // Nearest returns the closest ancestor that is a known client.
 func (r Resolver) Nearest() (Client, proc.Process, bool) {
-	for _, p := range r.Table.Ancestry(r.Parent) {
+	return nearest(r.Table.Ancestry(r.Parent))
+}
+
+func nearest(chain []proc.Process) (Client, proc.Process, bool) {
+	for _, p := range chain {
 		if c, ok := recognise(p); ok {
 			return c, p, true
 		}
@@ -48,24 +55,35 @@ func (r Resolver) Nearest() (Client, proc.Process, bool) {
 // inherited, so a session started from another client's shell carries the ids of both. The nearest
 // client process says which variable is the right one.
 func (r Resolver) Session() (Session, error) {
-	c, p, ok := r.Nearest()
+	chain := r.Table.Ancestry(r.Parent)
+	c, p, ok := nearest(chain)
 	if !ok {
 		for _, k := range Known {
 			if k.SessionEnv != "" && r.Getenv(k.SessionEnv) != "" {
 				return Session{}, &UnknownError{Reason: fmt.Sprintf(
-					"%s is set, but no parent process is a known AI client, so the variable may be left over from another session", k.SessionEnv)}
+					"%s is set, but no parent process is a known AI client. The variable may be left over from another session", k.SessionEnv)}
 			}
+		}
+		if len(chain) == 0 {
+			return Session{}, &UnknownError{Reason: "the parent processes are not visible from here, as in some sandboxes"}
 		}
 		return Session{}, &UnknownError{Reason: "no parent process is a known AI client", NoSession: true}
 	}
 	if c.SessionEnv == "" {
-		return Session{}, &UnknownError{Reason: fmt.Sprintf("this runs inside %s, which does not tell its session id", c.Name)}
+		return Session{}, &UnknownError{Reason: fmt.Sprintf("this runs inside %s, which does not tell its session id", c.Name), Client: c.Name, Unpublished: true}
 	}
 	id := r.Getenv(c.SessionEnv)
 	if id == "" {
 		return Session{}, &UnknownError{Reason: fmt.Sprintf("this runs inside %s, but %s is not set", c.Name, c.SessionEnv), Client: c.Name}
 	}
 	return Session{Client: c.Name, ID: id, Process: p}, nil
+}
+
+// PlainTerminal reports whether nothing points to an AI session above the caller.
+func (r Resolver) PlainTerminal() bool {
+	_, err := r.Session()
+	var unknown *UnknownError
+	return errors.As(err, &unknown) && unknown.NoSession
 }
 
 // Explicit returns the session a hook names itself. The client process is filled in when the nearest

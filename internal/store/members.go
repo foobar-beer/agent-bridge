@@ -29,7 +29,8 @@ const (
 	Live Presence = "live"
 	// Away: the client process ended. The name returns with a resume.
 	Away Presence = "away"
-	// Unknown: the session was joined without a known client process.
+	// Unknown: the client process is not known or cannot be judged from here, because it is in
+	// another PID namespace. Such a session counts as live.
 	Unknown Presence = "unknown"
 	// NoSession: no session is bound to the name.
 	NoSession Presence = "none"
@@ -43,8 +44,9 @@ type MemberStatus struct {
 	Client   string     `json:"client,omitempty"`
 	Session  string     `json:"session,omitempty"`
 	LastSeen *time.Time `json:"last_seen,omitempty"`
-	Watching bool       `json:"watching"`
-	Unread   int        `json:"unread"`
+	// Watcher is Live, Unknown or NoSession.
+	Watcher Presence `json:"watcher"`
+	Unread  int      `json:"unread"`
 }
 
 // JoinRequest binds a session to a name. Session is nil for a caller that has no session id and
@@ -83,13 +85,10 @@ func scanBinding(row interface{ Scan(...any) error }) (binding, error) {
 }
 
 func (s *Store) presence(p Process) Presence {
-	switch {
-	case p.PID == 0:
+	if p.PID == 0 {
 		return Unknown
-	case s.opt.Alive(p):
-		return Live
 	}
-	return Away
+	return s.opt.Check(p)
 }
 
 // Join gives the session a name. The name is free when nobody has it or when the client process of
@@ -107,7 +106,7 @@ func (s *Store) Join(ctx context.Context, req JoinRequest) (JoinResult, error) {
 	}
 
 	var res JoinResult
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.writeChecked(ctx, func(tx *sql.Tx, presence func(Process) (Presence, error)) error {
 		res = JoinResult{Name: req.Name, Bound: req.Session != nil}
 		now := s.now()
 
@@ -128,7 +127,9 @@ func (s *Store) Join(ctx context.Context, req JoinRequest) (JoinResult, error) {
 			return err
 		}
 		if err == nil && (req.Session == nil || holder.key != *req.Session) {
-			res.Replaced = s.presence(holder.process)
+			if res.Replaced, err = presence(holder.process); err != nil {
+				return err
+			}
 			if !req.TakeOver && (res.Replaced != Away || req.Session == nil) {
 				state := map[Presence]string{Live: "is live", Unknown: "may still be live", Away: "is away and can come back"}[res.Replaced]
 				return fail(KindNameInUse, "%s belongs to the %s session %s, which %s. Choose another name or repeat the command with --take-over", req.Name, holder.key.Client, holder.key.ID, state)
@@ -199,7 +200,8 @@ func (s *Store) MemberBySession(ctx context.Context, key SessionKey, process Pro
 		return Member{}, err
 	}
 	var m Member
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.writeChecked(ctx, func(tx *sql.Tx, presence func(Process) (Presence, error)) error {
+		process := process
 		b, err := scanBinding(tx.QueryRowContext(ctx, bindingColumns+"WHERE client = ? AND session_id = ?", key.Client, key.ID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return fail(KindNotJoined, "the %s session %s has not joined", key.Client, key.ID)
@@ -208,8 +210,14 @@ func (s *Store) MemberBySession(ctx context.Context, key SessionKey, process Pro
 			return err
 		}
 		// A caller that cannot name its process keeps the recorded one, unless that one ended.
-		if process.PID == 0 && s.presence(b.process) == Live {
-			process = b.process
+		if process.PID == 0 {
+			state, err := presence(b.process)
+			if err != nil {
+				return err
+			}
+			if state == Live {
+				process = b.process
+			}
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET pid = ?, pid_start = ?, last_seen_at = ? WHERE member_id = ?",
 			process.PID, process.Start, s.now(), b.memberID); err != nil {
@@ -270,8 +278,11 @@ func (s *Store) Members(ctx context.Context) ([]MemberStatus, error) {
 		if len(r.session) > 0 {
 			r.status.Presence = s.presence(r.session[0])
 		}
+		r.status.Watcher = NoSession
 		for _, w := range r.watchers {
-			r.status.Watching = r.status.Watching || s.opt.Alive(w)
+			if p := s.presence(w); p == Live || p == Unknown && r.status.Watcher != Live {
+				r.status.Watcher = p
+			}
 		}
 		list = append(list, r.status)
 	}

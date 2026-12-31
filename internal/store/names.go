@@ -17,8 +17,13 @@ const (
 )
 
 var (
-	kebab  = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-	number = regexp.MustCompile(`^v?[0-9]+$`)
+	kebab = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+	// version matches 5, v4, r1, 4o and 70b. It leaves out words such as k8s, i18n and s3.
+	version = regexp.MustCompile(`^([vr]?[0-9]+|[0-9]+[a-z])$`)
+	// glued matches a version at the end of a word, as in llama3 or gpt4o.
+	glued = regexp.MustCompile(`[0-9]+[a-z]?$`)
+	// oSeries are the OpenAI models that are named only by a version.
+	oSeries = regexp.MustCompile(`^o[0-9]$`)
 )
 
 // modelWords are models, vendors and their products. Several sessions run on each of them, so they
@@ -27,7 +32,7 @@ var modelWords = words(`claude anthropic opus sonnet haiku grok xai gpt chatgpt 
 	google llama meta mistral deepseek qwen copilot cursor ollama`)
 
 // plainWords add nothing to a model name: "claude-code" or "gpt-5-mini" is still only a model.
-var plainWords = words(`build chat cli code fast mini pro turbo`)
+var plainWords = words(`build chat cli code fast flash latest lite mini nano preview pro turbo`)
 
 func words(list string) map[string]bool {
 	set := map[string]bool{}
@@ -45,9 +50,9 @@ func CheckName(name string) error {
 	model := false
 	for _, w := range strings.Split(name, "-") {
 		switch {
-		case modelWords[w]:
+		case modelWords[w], modelWords[glued.ReplaceAllString(w, "")], oSeries.MatchString(w):
 			model = true
-		case plainWords[w], number.MatchString(w):
+		case plainWords[w], version.MatchString(w):
 		default:
 			return nil
 		}

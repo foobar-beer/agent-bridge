@@ -23,7 +23,7 @@ import (
 
 // The programs under test. claude is installed the way the real one is: a link to a file that is
 // named only by its version.
-var bridge, claude, grok string
+var bridge, claude, grok, codex string
 
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
@@ -35,13 +35,14 @@ func TestMain(m *testing.M) {
 
 		bridge = filepath.Join(dir, "agent-bridge")
 		versions := filepath.Join(dir, "share", "claude", "versions")
-		claude, grok = filepath.Join(dir, "claude"), filepath.Join(dir, "grok")
+		claude, grok, codex = filepath.Join(dir, "claude"), filepath.Join(dir, "grok"), filepath.Join(dir, "codex")
 		must(os.MkdirAll(versions, 0o755))
 		build(bridge, "..")
 		build(filepath.Join(versions, "2.1.358"), "./testdata/fakeclient")
 		build(filepath.Join(dir, "grok-1.0.9"), "./testdata/fakeclient")
 		must(os.Symlink(filepath.Join(versions, "2.1.358"), claude))
 		must(os.Symlink("grok-1.0.9", grok))
+		must(os.Link(filepath.Join(dir, "grok-1.0.9"), codex))
 		return m.Run()
 	}())
 }
@@ -159,7 +160,7 @@ type member struct {
 	Presence string `json:"presence"`
 	Client   string `json:"client"`
 	Session  string `json:"session"`
-	Watching bool   `json:"watching"`
+	Watcher  string `json:"watcher"`
 }
 
 type whoOutput struct {

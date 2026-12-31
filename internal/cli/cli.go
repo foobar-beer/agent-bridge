@@ -218,7 +218,11 @@ func (c *call) open(ctx context.Context) error {
 	c.store, err = store.Open(ctx, c.home, store.Options{
 		Config: c.config,
 		Now:    c.Now,
-		Alive:  func(p store.Process) bool { return proc.Alive(c.Table, p.PID, p.Start) },
+		Check: func(p store.Process) store.Presence {
+			return map[proc.Status]store.Presence{
+				proc.Running: store.Live, proc.Ended: store.Away, proc.Unknown: store.Unknown,
+			}[c.Table.Check(p.PID, p.Start)]
+		},
 	})
 	return err
 }
@@ -245,13 +249,13 @@ func (c *call) who() (caller, error) {
 	}
 	if name := c.Getenv(app.Env("AS")); name != "" {
 		// The owner may export the variable in a shell profile. AI sessions started from that shell
-		// inherit it and must not write as the owner because of that.
-		client, _, inside := r.Nearest()
-		if name != c.config.Owner || !inside {
+		// inherit it and must not write as the owner because of that. A sandbox can hide the client,
+		// so a leftover session variable is enough to be careful.
+		if name != c.config.Owner || r.PlainTerminal() {
 			return caller{name: name}, nil
 		}
-		c.ignored = fmt.Sprintf("%s=%s was ignored, because it names the owner and this runs inside %s. The owner adds --as %[2]s to the command, an agent adds --as with its own name",
-			app.Env("AS"), name, client.Name)
+		c.ignored = fmt.Sprintf("%s=%s was ignored, because it names the owner and this may be an AI session. An agent adds --as with its own name. The owner uses a terminal that was not started from an AI session",
+			app.Env("AS"), name)
 	}
 	s, err := r.Session()
 	return caller{session: s}, err

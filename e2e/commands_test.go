@@ -180,7 +180,7 @@ func TestANewerDatabaseIsRefused(t *testing.T) {
 	b := newBox(t)
 	b.member("alpha")
 	w := b.watch(bridge, "watch", "--as", "alpha")
-	eventually(t, startup, "the watcher runs", func() bool { return b.who().member("alpha").Watching })
+	eventually(t, startup, "the watcher runs", func() bool { return b.who().member("alpha").Watcher == "live" })
 	db, err := sql.Open("sqlite", filepath.Join(b.home, "mailbox.db"))
 	if err != nil {
 		t.Fatal(err)

@@ -41,7 +41,7 @@ func TestWatchPrintsTheBacklogAndThenNewMail(t *testing.T) {
 		time.Sleep(time.Duration(i) * 130 * time.Millisecond)
 	}
 	w.silent(time.Second)
-	if m := b.who().member("receiver"); !m.Watching || m.Presence != "live" {
+	if m := b.who().member("receiver"); m.Watcher != "live" || m.Presence != "live" {
 		t.Errorf("the member with a watcher is listed as %+v", m)
 	}
 }
@@ -60,7 +60,7 @@ func TestWatchAnnouncesUnreadMessagesAgainAfterARestart(t *testing.T) {
 	if err := w.cmd.Wait(); err != nil {
 		t.Errorf("a watcher that is told to end: %v", err)
 	}
-	if b.who().member("receiver").Watching {
+	if b.who().member("receiver").Watcher != "none" {
 		t.Error("the watcher is still listed after its end")
 	}
 
@@ -91,7 +91,7 @@ func TestWatchEndsWithItsClient(t *testing.T) {
 	command := inClaude("c1", inShell(bridge, "watch")...)
 	w := b.watch(command[0], command[1:]...)
 	b.runAll(0, inClaude("c1", bridge, "join", "receiver"))
-	eventually(t, startup, "the watcher is registered", func() bool { return b.who().member("receiver").Watching })
+	eventually(t, startup, "the watcher is registered", func() bool { return b.who().member("receiver").Watcher == "live" })
 
 	// Only the client is killed. The shell and the watcher lose their ancestor. There is no Wait here,
 	// because it would close the pipe and end the watcher that way.
@@ -176,7 +176,7 @@ func TestAPauseHoldsBackTheAgentsAndNotTheOwner(t *testing.T) {
 	owner := b.watch(bridge, "watch", "--as", "jane")
 	eventually(t, startup, "both watchers run", func() bool {
 		w := b.who()
-		return w.member("receiver").Watching && w.member("jane").Watching
+		return w.member("receiver").Watcher == "live" && w.member("jane").Watcher == "live"
 	})
 
 	m1 := b.send("--as", "sender", "--to", "receiver", "--title", "Loop", "x")
@@ -198,17 +198,20 @@ func TestAPauseHoldsBackTheAgentsAndNotTheOwner(t *testing.T) {
 
 	// The printed commands are run as they are.
 	commands := regexp.MustCompile(`with: (.*) and continue it with: (.*)$`).FindStringSubmatch(paused)
-	shown := b.run(0, "sh", "-c", commands[1]).out
-	if !strings.Contains(shown, "\nThe owner can continue it with: "+commands[2]+"\n") {
+	shown := b.runAll(0, inClaude("c1", "sh", "-c", commands[1])).out
+	if !strings.Contains(shown, "\nThe thread is paused and only the owner can continue it.\n") {
 		t.Errorf("%s printed\n%s", commands[1], shown)
 	}
-	type thread struct{ Continue string }
-	if got := parseJSON[thread](t, b.ok("thread", "show", id, "--json")).Continue; got != commands[2] {
-		t.Errorf("the JSON of the thread says %q", got)
+	// An agent does not get the owner's command.
+	for _, out := range []string{shown, b.runAll(0, inClaude("c1", bridge, "thread", "show", id)).out,
+		b.runAll(0, inClaude("c1", bridge, "thread", "show", id, "--json")).out, b.ok("export", id), b.ok("inbox", "--as", "receiver")} {
+		if strings.Contains(out, "thread continue") {
+			t.Errorf("an agent gets the owner's command:\n%s", out)
+		}
 	}
 	b.run(0, "sh", "-c", commands[2])
 	agent.expect(onTime, m3.ID, m4.ID, m5.ID)
-	if out := b.ok("thread", "show", id); strings.Contains(out, "can continue") {
+	if out := b.ok("thread", "show", id); strings.Contains(out, "is paused") {
 		t.Errorf("an open thread can be continued:\n%s", out)
 	}
 	owner.silent(1200 * time.Millisecond)

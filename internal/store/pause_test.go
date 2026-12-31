@@ -185,6 +185,20 @@ func TestAPauseIsAnnouncedToTheOwnerOnly(t *testing.T) {
 	w.same("announced after closing", len(w.next(w.watch("owner"))), 1) // The unread message only.
 }
 
+func TestASecondPauseInTheSameMillisecondIsAnnounced(t *testing.T) {
+	w := newWorld(t, func(c *config.Config) { c.Pause.Messages = 1 })
+	a := w.join("alpha")
+	w.join("beta")
+	owner := w.watch("owner")
+	// The clock stands still.
+	id := w.start(a, "beta").ThreadID
+	w.same("announced at the first pause", len(w.next(owner)), 1)
+	w.check(w.Continue(w.Context(), w.owner, id))
+	w.post(a, id)
+	w.same("announced at the second pause", len(w.next(owner)), 1)
+	w.same("announced again", len(w.next(owner)), 0)
+}
+
 func TestAnOwnerWhoTakesPartIsNotHeldBack(t *testing.T) {
 	w := newWorld(t, func(c *config.Config) { c.Pause.Messages = 2 })
 	a, b := w.join("alpha"), w.join("beta")

@@ -20,6 +20,8 @@ func (t fakeTable) Lookup(pid int) (proc.Process, error) {
 
 func (t fakeTable) Ancestry(pid int) []proc.Process { return proc.Walk(t.Lookup, pid) }
 
+func (t fakeTable) Check(int, string) proc.Status { return proc.Unknown }
+
 func (t fakeTable) PollInterval() time.Duration { return time.Second }
 
 func TestRecognise(t *testing.T) {
@@ -74,6 +76,14 @@ func TestSession(t *testing.T) {
 		}
 		if c.want != "" && s.Process.PID != c.parent {
 			t.Errorf("%s: the client process is %d", c.name, s.Process.PID)
+		}
+	}
+
+	// PID 0 stands for a parent outside of the sandbox and 99 for a table that shows nothing.
+	for parent, want := range map[int]bool{10: true, 20: false, 40: false, 0: false, 99: false} {
+		r := Resolver{Table: table, Parent: parent, Getenv: func(string) string { return "" }}
+		if got := r.PlainTerminal(); got != want {
+			t.Errorf("parent %d: a plain terminal is %v, want %v", parent, got, want)
 		}
 	}
 

@@ -13,7 +13,7 @@ import (
 func tables(t *testing.T) map[string]Table {
 	list := map[string]Table{}
 	if _, err := os.Stat("/proc/self/stat"); err == nil {
-		list["procfs"] = procfs{root: "/proc"}
+		list["procfs"] = newProcfs("/proc", os.Getpid())
 	}
 	if _, err := exec.LookPath("ps"); err == nil {
 		list["ps"] = ps{}
@@ -58,16 +58,16 @@ func TestLookup(t *testing.T) {
 		if len(chain) < 2 || chain[1].PID != os.Getpid() || !slices.Equal(chain[0].Args, []string{"sleep", "60"}) {
 			t.Errorf("%s: the ancestry is %+v", name, chain)
 		}
-		if !Alive(table, pid, p.Start) {
+		if table.Check(pid, p.Start) != Running {
 			t.Errorf("%s: a running process is not alive", name)
 		}
-		if Alive(table, pid, "another start") {
+		if table.Check(pid, p.Start+"1") != Ended {
 			t.Errorf("%s: a reused PID counts as the same process", name)
 		}
 
 		// Killed but not waited for, it is a zombie. A client in that state is gone.
 		cmd.Process.Kill()
-		if !wait(func() bool { return !Alive(table, pid, p.Start) }) {
+		if !wait(func() bool { return table.Check(pid, p.Start) == Ended }) {
 			t.Errorf("%s: a zombie counts as alive", name)
 		}
 		cmd.Wait()
@@ -91,12 +91,9 @@ func TestParsePS(t *testing.T) {
 	}
 }
 
-type broken struct{ Table }
-
-func (broken) Lookup(int) (Process, error) { return Process{}, errors.New("no permission") }
-
-func TestAFailedLookupIsNotTheEndOfAProcess(t *testing.T) {
-	if !Alive(broken{}, 1, "") {
-		t.Error("a process counts as finished although the lookup failed")
+func TestAFailedLookupSaysNothingAboutTheProcess(t *testing.T) {
+	broken := func(int) (Process, error) { return Process{}, errors.New("no permission") }
+	if got := check(broken, 1, ""); got != Unknown {
+		t.Errorf("the status is %v", got)
 	}
 }

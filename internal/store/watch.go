@@ -45,7 +45,8 @@ type Notice struct {
 	From        string     `json:"from,omitempty"`
 	NeedsOwner  bool       `json:"needs_owner"`
 
-	pausedAt int64
+	// pause is the number of the pause in its thread.
+	pause int64
 }
 
 // Watch delivers notices for one target.
@@ -54,8 +55,8 @@ type Watch struct {
 	target WatchTarget
 	token  string
 	member int64
-	// announced holds message ids. pauses holds the time of the announced pause by thread, because a
-	// thread can be paused again.
+	// announced holds message ids. pauses holds the number of the announced pause by thread,
+	// because a thread can be paused again.
 	announced map[int64]bool
 	pauses    map[int64]int64
 	version   int64
@@ -136,7 +137,7 @@ func (w *Watch) Next(ctx context.Context) ([]Notice, error) {
 	}
 	for _, n := range fresh {
 		if n.Type == ThreadPause {
-			w.pauses[n.ThreadID] = n.pausedAt
+			w.pauses[n.ThreadID] = n.pause
 		} else {
 			w.announced[n.ID] = true
 		}
@@ -194,10 +195,10 @@ func (w *Watch) pending(ctx context.Context, tx *sql.Tx) ([]Notice, error) {
 	// The owner hears of every pause, also in threads the owner takes no part in.
 	pauses, err := collect(ctx, tx, func(r *sql.Rows) (Notice, error) {
 		n := Notice{Type: ThreadPause}
-		return n, r.Scan(&n.ThreadID, &n.ThreadTitle, &n.pausedAt)
-	}, "SELECT id, title, paused_at FROM threads WHERE paused_at IS NOT NULL AND done_at IS NULL ORDER BY paused_at, id")
+		return n, r.Scan(&n.ThreadID, &n.ThreadTitle, &n.pause)
+	}, "SELECT id, title, pauses FROM threads WHERE paused_at IS NOT NULL AND done_at IS NULL ORDER BY paused_at, id")
 	if err != nil {
 		return nil, err
 	}
-	return append(list, slices.DeleteFunc(pauses, func(n Notice) bool { return w.pauses[n.ThreadID] == n.pausedAt })...), nil
+	return append(list, slices.DeleteFunc(pauses, func(n Notice) bool { return w.pauses[n.ThreadID] == n.pause })...), nil
 }

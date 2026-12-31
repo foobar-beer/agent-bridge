@@ -36,9 +36,13 @@ The name is a role such as marketing-bot. It stays with the session after a resu
 another session uses needs --take-over.
 
 --no-session creates the mailbox without binding a session to it. Every later command needs
---as NAME then, also watch. A plain terminal without an AI session does that by itself. An AI client
-whose session cannot be determined has to ask for it, otherwise it would believe that it joined.
-This kind of join needs --take-over for every name that has a session.`,
+--as NAME then, also watch. Such a name is not protected, any session can join under it. This kind
+of join needs --take-over for every name that has a session.
+
+A plain terminal joins without a session by itself. The join is refused when a session cannot be
+determined, otherwise an agent would believe that it joined. That can happen in a plain terminal
+too: a terminal started from an AI session keeps a variable such as CLAUDE_CODE_SESSION_ID. The
+error names the command to use.`,
 			setup: join,
 		},
 		{name: "leave", usage: "leave", summary: "Release the name of this session", caller: true, setup: leave,
@@ -143,7 +147,7 @@ func join(fs *flag.FlagSet) runner {
 			fmt.Fprintf(c.Stdout, "It was %s before.\n", res.Previous)
 		}
 		if res.Replaced != "" {
-			fmt.Fprintf(c.Stdout, "The session that had the name lost it (it was %s).\n", res.Replaced)
+			fmt.Fprintf(c.Stdout, "The session that had the name lost it (it was %s).\n", presenceText(res.Replaced))
 		}
 		if env := c.Getenv(app.Env("AS")); env != "" && env != res.Name && env != c.config.Owner {
 			fmt.Fprintf(c.Stdout, "Note: %s is set to %s and goes before the session.\n", app.Env("AS"), display(env))
@@ -178,15 +182,21 @@ func cannotJoin(err error, req store.JoinRequest) error {
 	if !errors.As(err, &unknown) {
 		return err
 	}
-	message := unknown.Reason + ", so nothing was joined."
+	message := unknown.Reason + ". Nothing was joined."
+	takeOver := ""
+	if req.TakeOver {
+		takeOver = " --take-over"
+	}
+	if unknown.Unpublished {
+		// With the name as the session id the name is protected like any other.
+		return &identity.UnknownError{Reason: fmt.Sprintf("%s Use the name as the session id and add --as %s to every later command, also to watch. To join run: %s join %[2]s --client %[4]s --session %[2]s%[5]s",
+			message, req.Name, app.Name, unknown.Client, takeOver)}
+	}
 	if unknown.Client != "" {
 		message += fmt.Sprintf(" If you know the session id, add --client %s --session ID.", unknown.Client)
 	}
-	command := fmt.Sprintf("%s join %s --no-session", app.Name, req.Name)
-	if req.TakeOver {
-		command += " --take-over"
-	}
-	message += fmt.Sprintf(" Without a session every later command needs --as %s, also watch. To join that way run: %s", req.Name, command)
+	message += fmt.Sprintf(" Without a session every later command needs --as %s, also watch. The name is not protected then. To join that way run: %s join %[1]s --no-session%[3]s",
+		req.Name, app.Name, takeOver)
 	return &identity.UnknownError{Reason: message}
 }
 
@@ -350,8 +360,14 @@ func (c *call) write(ctx context.Context, req store.SendRequest, w writeFlags, a
 		return nil
 	}
 	for _, m := range members {
-		if slices.Contains(res.To, m.Name) && !m.Owner && !m.Watching {
+		if !slices.Contains(res.To, m.Name) || m.Owner {
+			continue
+		}
+		switch m.Watcher {
+		case store.NoSession:
 			fmt.Fprintf(c.Stdout, "Note: %s has no watcher now and sees the message at its next inbox check.\n", m.Name)
+		case store.Unknown:
+			fmt.Fprintf(c.Stdout, "Note: %s may have no watcher now, its process is not visible from here.\n", m.Name)
 		}
 	}
 	return nil
@@ -467,14 +483,23 @@ func thread(fs *flag.FlagSet) runner {
 			if err != nil {
 				return err
 			}
+			// An agent must not get the owner's command served, it could just run it.
+			command := ""
+			if c.resolver().PlainTerminal() {
+				command = c.continueCommand(id)
+			}
 			if c.json {
 				out := map[string]any{"notice": trustNotice, "thread": d}
 				if d.State == store.ThreadPaused {
-					out["continue"] = c.continueCommand(id)
+					if command != "" {
+						out["continue"] = command
+					} else {
+						out["note"] = ownerOnly
+					}
 				}
 				return writeJSON(c.Stdout, out)
 			}
-			printThread(c.Stdout, d, c.continueCommand(id))
+			printThread(c.Stdout, d, command)
 			return nil
 		}
 
