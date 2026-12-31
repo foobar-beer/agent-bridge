@@ -25,22 +25,39 @@ func (t WatchTarget) key() SessionKey {
 	return t.Session
 }
 
-// Notice announces a message. It never contains the body.
+// NoticeType says what a notice announces.
+type NoticeType string
+
+// The notice types. They are part of the JSON output and stay stable.
+const (
+	// NewMessage announces a message.
+	NewMessage NoticeType = "message"
+	// ThreadPause tells the owner that a thread was paused. It has no message.
+	ThreadPause NoticeType = "pause"
+)
+
+// Notice is one announcement of a watcher. It never contains the body of a message.
 type Notice struct {
-	ID          int64  `json:"id"`
-	ThreadID    int64  `json:"thread_id"`
-	ThreadTitle string `json:"thread_title"`
-	From        string `json:"from"`
-	NeedsOwner  bool   `json:"needs_owner"`
+	Type        NoticeType `json:"type"`
+	ID          int64      `json:"id,omitempty"`
+	ThreadID    int64      `json:"thread_id"`
+	ThreadTitle string     `json:"thread_title"`
+	From        string     `json:"from,omitempty"`
+	NeedsOwner  bool       `json:"needs_owner"`
+
+	pausedAt int64
 }
 
 // Watch delivers notices for one target.
 type Watch struct {
-	s         *Store
-	target    WatchTarget
-	token     string
-	member    int64
+	s      *Store
+	target WatchTarget
+	token  string
+	member int64
+	// announced holds message ids. pauses holds the time of the announced pause by thread, because a
+	// thread can be paused again.
 	announced map[int64]bool
+	pauses    map[int64]int64
 	version   int64
 	seen      bool
 }
@@ -54,7 +71,7 @@ func (s *Store) StartWatch(ctx context.Context, target WatchTarget, self Process
 			return nil, err
 		}
 	}
-	w := &Watch{s: s, target: target, token: rand.Text(), announced: map[int64]bool{}}
+	w := &Watch{s: s, target: target, token: rand.Text(), announced: map[int64]bool{}, pauses: map[int64]int64{}}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO watchers (client, session_id, token, pid, pid_start, started_at) VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT (client, session_id) DO UPDATE SET token = excluded.token, pid = excluded.pid,
@@ -73,8 +90,9 @@ func (w *Watch) Close(ctx context.Context) error {
 	})
 }
 
-// Next returns the messages to announce now. The first call returns everything unread, later calls
-// what this watcher has not announced yet. It is cheap while nothing changes, so it can be polled.
+// Next returns what to announce now. The first call returns everything unread, later calls what this
+// watcher has not announced yet. The owner also gets one notice for every pause. It is cheap while
+// nothing changes, so it can be polled.
 func (w *Watch) Next(ctx context.Context) ([]Notice, error) {
 	// The version is read before the messages. A message that arrives in between changes it again.
 	var version int64
@@ -102,6 +120,9 @@ func (w *Watch) Next(ctx context.Context) ([]Notice, error) {
 				return err
 			}
 			for _, n := range fresh {
+				if n.Type != NewMessage {
+					continue
+				}
 				if _, err := tx.ExecContext(ctx, "UPDATE deliveries SET notified_at = coalesce(notified_at, ?) WHERE message_id = ? AND member_id = ?",
 					w.s.now(), n.ID, w.member); err != nil {
 					return err
@@ -114,7 +135,11 @@ func (w *Watch) Next(ctx context.Context) ([]Notice, error) {
 		return nil, err
 	}
 	for _, n := range fresh {
-		w.announced[n.ID] = true
+		if n.Type == ThreadPause {
+			w.pauses[n.ThreadID] = n.pausedAt
+		} else {
+			w.announced[n.ID] = true
+		}
 	}
 	w.version, w.seen = version, true
 	return fresh, nil
@@ -132,10 +157,11 @@ func (w *Watch) pending(ctx context.Context, tx *sql.Tx) ([]Notice, error) {
 	}
 
 	var member int64
+	var owner bool
 	if w.target.Session != (SessionKey{}) {
 		err = tx.QueryRowContext(ctx, "SELECT member_id FROM sessions WHERE client = ? AND session_id = ?", key.Client, key.ID).Scan(&member)
 	} else {
-		err = tx.QueryRowContext(ctx, "SELECT id FROM members WHERE name = ?", w.target.Member).Scan(&member)
+		err = tx.QueryRowContext(ctx, "SELECT id, is_owner FROM members WHERE name = ?", w.target.Member).Scan(&member, &owner)
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -143,19 +169,35 @@ func (w *Watch) pending(ctx context.Context, tx *sql.Tx) ([]Notice, error) {
 	if member != w.member {
 		w.member = member
 		clear(w.announced)
+		clear(w.pauses)
 	}
 
-	// paused_at and not the state, because a thread that was closed while it was paused stays quiet.
-	list, err := collect(ctx, tx, func(r *sql.Rows) (n Notice, err error) {
+	// A pause holds back the agents and never the owner. The condition is paused_at and not the state,
+	// because a thread that was closed while it was paused stays quiet.
+	list, err := collect(ctx, tx, func(r *sql.Rows) (Notice, error) {
+		n := Notice{Type: NewMessage}
 		return n, r.Scan(&n.ID, &n.ThreadID, &n.ThreadTitle, &n.From, &n.NeedsOwner)
 	}, `SELECT m.id, t.id, t.title, f.name, m.needs_owner
 		FROM deliveries d
 		JOIN messages m ON m.id = d.message_id
 		JOIN threads t ON t.id = m.thread_id
 		JOIN members f ON f.id = m.sender_id
-		WHERE d.member_id = ? AND d.read_at IS NULL AND t.paused_at IS NULL ORDER BY m.id`, member)
+		WHERE d.member_id = ? AND d.read_at IS NULL AND (? OR t.paused_at IS NULL) ORDER BY m.id`, member, owner)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(list, func(n Notice) bool { return w.announced[n.ID] }), nil
+	list = slices.DeleteFunc(list, func(n Notice) bool { return w.announced[n.ID] })
+	if !owner {
+		return list, nil
+	}
+
+	// The owner hears of every pause, also in threads the owner takes no part in.
+	pauses, err := collect(ctx, tx, func(r *sql.Rows) (Notice, error) {
+		n := Notice{Type: ThreadPause}
+		return n, r.Scan(&n.ThreadID, &n.ThreadTitle, &n.pausedAt)
+	}, "SELECT id, title, paused_at FROM threads WHERE paused_at IS NOT NULL AND done_at IS NULL ORDER BY paused_at, id")
+	if err != nil {
+		return nil, err
+	}
+	return append(list, slices.DeleteFunc(pauses, func(n Notice) bool { return w.pauses[n.ThreadID] == n.pausedAt })...), nil
 }

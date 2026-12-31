@@ -18,6 +18,16 @@ import (
 // FileName is the configuration file inside the data directory.
 const FileName = "config.json"
 
+// Error is a configuration that cannot be used.
+type Error struct{ Message string }
+
+func (e *Error) Error() string { return e.Message }
+
+// Errorf describes what is wrong with the configuration file in dir.
+func Errorf(dir, format string, args ...any) error {
+	return &Error{fmt.Sprintf("%s: %s", filepath.Join(dir, FileName), fmt.Sprintf(format, args...))}
+}
+
 // Config is what the owner can set.
 type Config struct {
 	// Owner is the member name of the human owner.
@@ -61,13 +71,12 @@ func Home(getenv func(string) string) (string, error) {
 // error, because a misspelled limit that is silently ignored would look like it works.
 func Load(dir string) (Config, error) {
 	cfg := Default()
-	path := filepath.Join(dir, FileName)
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(filepath.Join(dir, FileName))
 	if errors.Is(err, fs.ErrNotExist) {
 		return cfg, nil
 	}
 	if err != nil {
-		return cfg, fmt.Errorf("read the configuration: %w", err)
+		return cfg, Errorf(dir, "cannot be read: %v", err)
 	}
 
 	var file struct {
@@ -81,10 +90,10 @@ func Load(dir string) (Config, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&file); err != nil {
-		return cfg, fmt.Errorf("%s: %w", path, err)
+		return cfg, Errorf(dir, "%v", err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return cfg, fmt.Errorf("%s: unexpected text after the configuration", path)
+		return cfg, Errorf(dir, "unexpected text after the configuration")
 	}
 
 	if file.Owner != nil {
@@ -96,14 +105,14 @@ func Load(dir string) (Config, error) {
 		}
 		if p.Messages != nil {
 			if *p.Messages < 1 {
-				return cfg, fmt.Errorf(`%s: pause.messages must be at least 1, use "enabled": false to switch the limit off`, path)
+				return cfg, Errorf(dir, `pause.messages must be at least 1, use "enabled": false to switch the limit off`)
 			}
 			cfg.Pause.Messages = *p.Messages
 		}
 		if p.Window != nil {
 			d, err := time.ParseDuration(*p.Window)
 			if err != nil || d <= 0 {
-				return cfg, fmt.Errorf(`%s: pause.window %q is not a duration such as "10m"`, path, *p.Window)
+				return cfg, Errorf(dir, `pause.window %q is not a duration such as "10m"`, *p.Window)
 			}
 			cfg.Pause.Window = d
 		}

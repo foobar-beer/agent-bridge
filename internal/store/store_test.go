@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -103,14 +104,19 @@ func (w *world) watch(name string) *Watch {
 // of the watcher, which PRAGMA data_version does not report, so the shortcut is switched off.
 func (w *world) notices(run *Watch) []int64 {
 	w.Helper()
-	run.seen = false
-	list, err := run.Next(w.Context())
-	w.check(err)
 	ids := []int64{}
-	for _, n := range list {
+	for _, n := range w.next(run) {
 		ids = append(ids, n.ID)
 	}
 	return ids
+}
+
+func (w *world) next(run *Watch) []Notice {
+	w.Helper()
+	run.seen = false
+	list, err := run.Next(w.Context())
+	w.check(err)
+	return list
 }
 
 func (w *world) same(what string, got, want any) {
@@ -154,6 +160,13 @@ func TestJoinRules(t *testing.T) {
 	res, err = w.Join(ctx, JoinRequest{Name: "writer"})
 	w.check(err)
 	w.same("bound without a session", res.Bound, false)
+
+	// Without a session there is no reason to cut off the session that has the name, even an away one.
+	w.alive[20] = false
+	_, err = w.Join(ctx, JoinRequest{Name: "editor"})
+	w.refused(KindNameInUse, err)
+	_, err = w.MemberBySession(ctx, SessionKey{"claude", "b"}, Process{PID: 20})
+	w.check(err)
 
 	_, err = try("owner", "b", 20, true)
 	w.refused(KindRefused, err)
@@ -306,7 +319,10 @@ func TestTheOwnerCanBeRenamed(t *testing.T) {
 
 	cfg.Owner = "alpha"
 	_, err = Open(w.Context(), w.dir, Options{Config: cfg, Now: time.Now})
-	w.refused(KindInvalid, err)
+	var bad *config.Error
+	if !errors.As(err, &bad) {
+		t.Errorf("an owner name that is taken: %v", err)
+	}
 }
 
 func TestAForeignDirectoryIsLeftAlone(t *testing.T) {
@@ -348,6 +364,38 @@ func TestANewerSchemaIsRefusedWithoutAChange(t *testing.T) {
 	var v int
 	w.check(w.db.QueryRow("PRAGMA user_version").Scan(&v))
 	w.same("version", v, len(migrations)+1)
+}
+
+// Between the first look at the version and the write lock a newer program can migrate the database.
+func TestAMigrationRefusesASchemaThatBecameNewer(t *testing.T) {
+	w := newWorld(t, nil)
+	newer := len(migrations) + 1
+	if _, err := w.db.Exec(fmt.Sprintf("PRAGMA user_version = %d", newer)); err != nil {
+		t.Fatal(err)
+	}
+	w.refused(KindNewer, w.migrate(w.Context()))
+	var v int
+	w.check(w.db.QueryRow("PRAGMA user_version").Scan(&v))
+	w.same("version", v, newer)
+}
+
+func TestADirectoryWithOnlyTheConfigurationIsUsed(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(t.Context(), dir, Options{Config: config.Default(), Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if info, _ := os.Stat(dir); info.Mode().Perm() != 0o700 {
+		t.Errorf("the directory has mode %o", info.Mode().Perm())
+	}
 }
 
 func TestSettingsOfTheConnection(t *testing.T) {

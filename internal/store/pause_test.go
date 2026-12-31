@@ -61,8 +61,9 @@ func TestDefaultPauseAtTwentyMessagesInTenMinutes(t *testing.T) {
 	// Messages are still accepted and nobody is woken, not even by a new watcher.
 	held = append(held, w.conversation(id, 30, time.Second, a, b)...)
 	w.same("announced during the pause", w.notices(run), []int64{})
-	run = w.watch("beta")
-	w.same("announced by a new watcher during the pause", w.notices(run), []int64{})
+	late, err := w.StartWatch(w.Context(), WatchTarget{Session: SessionKey{"test", "beta"}}, Process{PID: 1})
+	w.check(err)
+	w.same("announced by a new watcher during the pause", w.notices(late), []int64{})
 
 	// A pause does not end by itself.
 	w.clock = w.clock.Add(24 * time.Hour)
@@ -76,11 +77,13 @@ func TestDefaultPauseAtTwentyMessagesInTenMinutes(t *testing.T) {
 	w.check(err)
 	w.same("unread messages", len(inbox), len(to("beta", first))+len(to("beta", held)))
 
-	// Only the owner continues, then everything unread is announced and counting starts from zero.
+	// Only the owner continues. The watcher that ran before the pause announces what was held back,
+	// one that started during the pause everything unread. Counting starts from zero.
 	w.refused(KindRefused, w.Continue(w.Context(), a, id))
 	w.refused(KindRefused, w.Finish(w.Context(), a, id))
 	w.check(w.Continue(w.Context(), w.owner, id))
-	w.same("announced after continue", w.notices(run), append(to("beta", first), to("beta", held)...))
+	w.same("announced after continue", w.notices(run), to("beta", held))
+	w.same("announced by the new watcher after continue", w.notices(late), append(to("beta", first), to("beta", held)...))
 	w.conversation(id, 19, time.Second, a, b)
 	w.same("state 19 messages after continue", w.state(id), ThreadOpen)
 	w.conversation(id, 1, time.Second, a, b)
@@ -146,6 +149,50 @@ func TestLimitSwitchedOff(t *testing.T) {
 	list := w.conversation(0, 200, time.Millisecond, a, b)
 	w.same("state", w.state(list[0].ThreadID), ThreadOpen)
 	w.same("announced", w.notices(run), to("beta", list))
+}
+
+func TestAPauseIsAnnouncedToTheOwnerOnly(t *testing.T) {
+	w := newWorld(t, func(c *config.Config) { c.Pause.Messages = 2 })
+	a, b := w.join("alpha"), w.join("beta")
+	owner, agent := w.watch("owner"), w.watch("beta")
+	list := w.conversation(0, 2, time.Second, a, b)
+	id := list[0].ThreadID
+
+	got := w.next(owner)
+	if len(got) != 1 || got[0].Type != ThreadPause || got[0].ThreadID != id || got[0].ThreadTitle != "Title" {
+		t.Fatalf("the owner's watcher announced %+v", got)
+	}
+	w.conversation(id, 5, time.Second, a, b)
+	w.same("announced after more messages", len(w.next(owner)), 0)
+	w.same("announced to the agent", len(w.next(agent)), 0)
+
+	// Like an unread message, a pause that still holds is announced again by a new watcher.
+	owner = w.watch("owner")
+	w.same("announced by a new watcher", len(w.next(owner)), 1)
+
+	// Messages to the owner are not held back.
+	r, err := w.Send(w.Context(), SendRequest{From: a, ThreadID: id, Body: "x", NeedsOwner: true})
+	w.check(err)
+	w.same("a message that needs the owner", w.notices(owner), []int64{r.ID})
+	w.same("the same message for the agent", len(w.next(agent)), 0)
+
+	w.check(w.Continue(w.Context(), w.owner, id))
+	w.same("announced to the owner after continue", len(w.next(owner)), 0)
+	w.conversation(id, 2, time.Second, a, b)
+	got = w.next(owner)
+	w.same("announced at the next pause", len(got), 1)
+	w.check(w.Finish(w.Context(), w.owner, id))
+	w.same("announced after closing", len(w.next(w.watch("owner"))), 1) // The unread message only.
+}
+
+func TestAnOwnerWhoTakesPartIsNotHeldBack(t *testing.T) {
+	w := newWorld(t, func(c *config.Config) { c.Pause.Messages = 2 })
+	a, b := w.join("alpha"), w.join("beta")
+	id := w.start(w.owner, "alpha", "beta").ThreadID
+	owner := w.watch("owner")
+	w.notices(owner)
+	list := w.conversation(id, 4, time.Second, a, b)
+	w.same("announced messages", w.notices(owner), append(to("owner", list), 0)) // 0 is the pause.
 }
 
 func TestClosingAPausedThreadWakesNobody(t *testing.T) {

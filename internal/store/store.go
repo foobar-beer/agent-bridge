@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"modernc.org/sqlite"
@@ -46,13 +47,14 @@ type Options struct {
 // Store is an open mailbox. It uses a single connection and is safe for concurrent use.
 type Store struct {
 	db  *sql.DB
+	dir string
 	opt Options
 }
 
 // Open opens the mailbox in dir. It creates and migrates it when needed.
 func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
 	if err := checkName(opt.Config.Owner); err != nil {
-		return nil, fmt.Errorf("the owner name in the configuration: %w", err)
+		return nil, config.Errorf(dir, "owner: %v", err)
 	}
 	path := filepath.Join(dir, FileName)
 	if err := secure(dir, path); err != nil {
@@ -74,7 +76,7 @@ func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
-	s := &Store{db: db, opt: opt}
+	s := &Store{db: db, dir: dir, opt: opt}
 	if err := s.prepare(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -102,7 +104,8 @@ func secure(dir, path string) error {
 		if err != nil {
 			return err
 		}
-		if dbErr != nil && len(entries) > 0 {
+		foreign := slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() != config.FileName })
+		if dbErr != nil && foreign {
 			return fmt.Errorf("%s is open to other users and holds other files: choose an empty directory or run chmod 700 on it", dir)
 		}
 		if err := os.Chmod(dir, 0o700); err != nil {
@@ -133,20 +136,7 @@ func (s *Store) prepare(ctx context.Context) error {
 		return err
 	}
 	if version < len(migrations) {
-		err := s.write(ctx, func(tx *sql.Tx) error {
-			// Another process may have migrated while this one waited for the lock.
-			if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-				return err
-			}
-			for ; version < len(migrations); version++ {
-				if _, err := tx.ExecContext(ctx, migrations[version]); err != nil {
-					return fmt.Errorf("migrate the database to version %d: %w", version+1, err)
-				}
-			}
-			_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
-			return err
-		})
-		if err != nil {
+		if err := s.migrate(ctx); err != nil {
 			return err
 		}
 	}
@@ -162,7 +152,7 @@ func (s *Store) prepare(ctx context.Context) error {
 			return err
 		}
 		if _, err := memberByName(ctx, tx, name); err == nil {
-			return fail(KindInvalid, "the configuration names the owner %q, but another member already has that name", name)
+			return config.Errorf(s.dir, "owner: another member already has the name %q", name)
 		} else if !isKind(err, KindNotFound) {
 			return err
 		}
@@ -171,6 +161,27 @@ func (s *Store) prepare(ctx context.Context) error {
 		} else {
 			_, err = tx.ExecContext(ctx, "UPDATE members SET name = ? WHERE is_owner = 1", name)
 		}
+		return err
+	})
+}
+
+// migrate runs the missing migrations. It reads the version again under the write lock, because
+// another process may have migrated while this one waited, possibly a newer program.
+func (s *Store) migrate(ctx context.Context) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		var version int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+			return err
+		}
+		if err := checkVersion(version); err != nil {
+			return err
+		}
+		for ; version < len(migrations); version++ {
+			if _, err := tx.ExecContext(ctx, migrations[version]); err != nil {
+				return fmt.Errorf("migrate the database to version %d: %w", version+1, err)
+			}
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
 		return err
 	})
 }
@@ -191,10 +202,14 @@ func (s *Store) version(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("open the database: %w", err)
 	}
+	return v, checkVersion(v)
+}
+
+func checkVersion(v int) error {
 	if v > len(migrations) {
-		return v, fail(KindNewer, "the database has version %d and this %s only knows version %d: update %s", v, app.Name, len(migrations), app.Name)
+		return fail(KindNewer, "the database has version %d and this %s only knows version %d: update %s", v, app.Name, len(migrations), app.Name)
 	}
-	return v, nil
+	return nil
 }
 
 // querier is a database or a transaction.

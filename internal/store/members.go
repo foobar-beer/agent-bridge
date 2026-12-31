@@ -94,7 +94,8 @@ func (s *Store) presence(p Process) Presence {
 
 // Join gives the session a name. The name is free when nobody has it or when the client process of
 // the session that has it ended. Everything else needs TakeOver, including a session whose process
-// is not known, because it may still be there.
+// is not known, because it may still be there. A caller without a session gets nothing from taking a
+// name, it would only cut off the session that has it. So it needs TakeOver for an away session too.
 func (s *Store) Join(ctx context.Context, req JoinRequest) (JoinResult, error) {
 	if err := checkName(req.Name); err != nil {
 		return JoinResult{}, err
@@ -128,11 +129,8 @@ func (s *Store) Join(ctx context.Context, req JoinRequest) (JoinResult, error) {
 		}
 		if err == nil && (req.Session == nil || holder.key != *req.Session) {
 			res.Replaced = s.presence(holder.process)
-			if res.Replaced != Away && !req.TakeOver {
-				state := "is live"
-				if res.Replaced == Unknown {
-					state = "may still be live"
-				}
+			if !req.TakeOver && (res.Replaced != Away || req.Session == nil) {
+				state := map[Presence]string{Live: "is live", Unknown: "may still be live", Away: "is away and can come back"}[res.Replaced]
 				return fail(KindNameInUse, "%s belongs to the %s session %s, which %s. Choose another name or repeat the command with --take-over", req.Name, holder.key.Client, holder.key.ID, state)
 			}
 			if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE member_id = ?", m.ID); err != nil {
