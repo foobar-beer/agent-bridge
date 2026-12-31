@@ -151,3 +151,9 @@ func (t procfs) Lookup(pid int) (Process, error) {
 	}
 	return p, nil
 }
+
+// Sandboxed says that this program runs in a PID namespace of its own, as in the sandbox of Codex.
+func Sandboxed() bool {
+	space, err := os.Readlink("/proc/self/ns/pid")
+	return err == nil && space != initialNamespace
+}

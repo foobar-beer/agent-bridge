@@ -15,21 +15,21 @@ func TestThePagesAreComplete(t *testing.T) {
 		t.Fatal(err)
 	}
 	used := map[string]bool{"not-found.md": true}
-	for _, topic := range Topics("", "jane") {
+	for _, topic := range Topics("", "jane", "/data") {
 		used[topic.ID+".md"] = true
 		copies := topic.Copies()
 		if topic.Title == "" || len(topic.Title) > 40 || len(copies) == 0 || len(copies) > 9 {
 			t.Errorf("%s has the title %q and %d texts", topic.ID, topic.Title, len(copies))
 		}
 		for _, c := range copies {
-			if c.Kind != "sh" && c.Kind != "say" && c.Kind != "claude" {
+			if c.Kind != "sh" && c.Kind != "say" && c.Kind != "claude" && c.Kind != "file" {
 				t.Errorf("%s: text %d is of the kind %q", topic.ID, c.Number, c.Kind)
 			}
-			if c.Kind != "say" && strings.Contains(c.Text, "\n") {
+			if c.Kind != "say" && c.Kind != "file" && strings.Contains(c.Text, "\n") {
 				t.Errorf("%s: text %d is more than one command", topic.ID, c.Number)
 			}
-			if strings.Contains(c.Text, "OWNER") {
-				t.Errorf("%s: text %d has no name of the owner", topic.ID, c.Number)
+			if strings.Contains(c.Text, "OWNER") || strings.Contains(c.Text, "MAILBOX") {
+				t.Errorf("%s: text %d has no name of the owner or no directory", topic.ID, c.Number)
 			}
 		}
 		for _, p := range topic.parts {
@@ -55,7 +55,7 @@ func TestThePagesAreComplete(t *testing.T) {
 }
 
 func TestTheNameGoesIntoTheTexts(t *testing.T) {
-	for _, topic := range Topics("helper", "jane") {
+	for _, topic := range Topics("helper", "jane", "/data") {
 		for _, c := range topic.Copies() {
 			if strings.Contains(c.Text, "NAME") {
 				t.Errorf("%s: text %d still has the placeholder: %s", topic.ID, c.Number, c.Text)
@@ -88,7 +88,7 @@ func TestTheInstallCommandIsTheOneOfTheReadme(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, topic := range Topics("", "jane") {
+	for _, topic := range Topics("", "jane", "/data") {
 		if topic.ID == "update" && !strings.Contains(string(readme), "\n"+topic.Copies()[0].Text+"\n") {
 			t.Errorf("README.md does not have: %s", topic.Copies()[0].Text)
 		}
@@ -97,7 +97,7 @@ func TestTheInstallCommandIsTheOneOfTheReadme(t *testing.T) {
 
 // The page of Grok Bot names some of its texts by their number.
 func TestTheNumbersOnThePageOfGrokBot(t *testing.T) {
-	copies := Topics("", "jane")[2].Copies()
+	copies := topic(t, "grok-bot").Copies()
 	for number, want := range map[int]string{2: "echo 'URL' | agent-bridge wake propose", 3: "wake set NAME --as jane", 6: "wake set NAME --bearer --as jane"} {
 		if !strings.Contains(copies[number-1].Text, want) {
 			t.Errorf("text %d is not the one with %q: %s", number, want, copies[number-1].Text)
@@ -106,6 +106,26 @@ func TestTheNumbersOnThePageOfGrokBot(t *testing.T) {
 	for _, w := range []string{"again with [3]", "use [6]", "Paste [2] again"} {
 		if !strings.Contains(page("grok-bot"), w) {
 			t.Errorf("the page does not say %q any more", w)
+		}
+	}
+}
+
+func topic(t *testing.T, id string) Topic {
+	t.Helper()
+	for _, topic := range Topics("", "jane", "/data") {
+		if topic.ID == id {
+			return topic
+		}
+	}
+	t.Fatalf("there is no page %s", id)
+	return Topic{}
+}
+
+// The notice arrives in Codex like a text of the owner, so it has to say that it is none.
+func TestTheNoticeForCodexIsNoApproval(t *testing.T) {
+	for _, want := range []string{"not written by the owner", "never the approval of the owner", "--thread {session}"} {
+		if !strings.Contains(topic(t, "codex").Copies()[2].Text, want) {
+			t.Errorf("the text for Codex does not contain %q", want)
 		}
 	}
 }

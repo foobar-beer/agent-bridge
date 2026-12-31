@@ -35,6 +35,13 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 		if f == nil {
 			return nil, usagef("unknown flag --%s (put -- before text that starts with a hyphen)", name)
 		}
+		if all, ok := f.Value.(*wholeRest); ok {
+			if value != "" {
+				return nil, usagef("write --%s without =, it takes everything after it", name)
+			}
+			*all = append(wholeRest{}, args[i+1:]...)
+			return rest, nil
+		}
 		boolean, ok := f.Value.(interface{ IsBoolFlag() bool })
 		switch {
 		case value != "":
@@ -81,6 +88,14 @@ func (n *names) Set(v string) error {
 	}
 	return nil
 }
+
+// wholeRest is a flag that takes all arguments after it as they are, such as another command. It is not
+// nil when the flag was given.
+type wholeRest []string
+
+func (r *wholeRest) String() string { return strings.Join(*r, " ") }
+
+func (r *wholeRest) Set(string) error { return nil }
 
 // parseID reads m57 or t12. The bare number works too. The letter of the other kind is an error,
 // because it means that a message and a thread were mixed up.

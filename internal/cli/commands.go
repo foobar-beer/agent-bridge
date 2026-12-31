@@ -105,12 +105,12 @@ owner's watcher also prints a line when a thread is paused.`,
 		},
 		{
 			name:    "wake",
-			usage:   "wake [show] | wake set NAME [--new-url] [--bearer | --sign] | wake test NAME | wake off NAME | wake propose | wake run",
-			summary: "Ping a member without a watcher through a webhook",
+			usage:   "wake [show] | wake set NAME [--new-url] [--bearer | --sign] | wake set NAME --command PROGRAM ... | wake test NAME | wake off NAME | wake propose [--command PROGRAM ...] | wake run",
+			summary: "Wake a member without a watcher, by a webhook or a command",
 			details: `
 Only the owner can set, test, show and switch off a ping. It is off until then. A member can propose
-its own wake URL with propose, which reads it from standard input. Nothing is sent to it before the
-owner confirms it with set.
+its own wake URL with propose, which reads it from standard input, or a command. Neither is used
+before the owner confirms it with set.
 
 set asks for the URL and the secret without showing them. It takes the URL that the member proposed
 or that its ping has already, unless --new-url is given. Outside of a terminal it reads two lines
@@ -123,6 +123,12 @@ The request goes to the URL over https when mail waits for a member that has no 
 no text, title, name or number. It is signed with the secret (X-Hub-Signature-256). set with
 --bearer sends the secret itself instead and --sign goes back. Both ask for nothing when the member
 has an active ping and no new URL waits.
+
+A client on this machine can be woken by a command instead, such as
+  wake set NAME --command codex queue --thread {session} --message "You have mail"
+Everything after --command belongs to it, so --as goes in front. No shell reads it. {session} and
+{name} become the session id and the name of the member. Nothing from a message goes into it. set
+shows a command that a member proposed and asks before it uses it, or takes --yes.
 
 Every ping can count towards your usage of the service, also the one of wake test. So a member gets
 one ping until it looks at its inbox again. When it does not look, the ping is repeated after 1
@@ -210,9 +216,9 @@ func join(fs *flag.FlagSet) runner {
 		}
 		switch {
 		case res.Ping == store.PingStopped:
-			fmt.Fprintf(c.Stdout, "The ping of %s is stopped, because it wakes the session that had the name before. For a ping of your own, propose your wake URL: echo URL | %s wake propose --as %[1]s\n", res.Name, app.Name)
-		case res.Ping == store.PingActive && !*takeOver && !identity.PublishesID(s.Client):
-			fmt.Fprintf(c.Stdout, "%s has a ping. It wakes the %s session that proposed it. If that was not you, repeat the join with --take-over, then the ping stops.\n", res.Name, s.Client)
+			fmt.Fprintf(c.Stdout, "The ping of %s is stopped, because it wakes the session that had the name before. For a ping of your own, propose how to wake you, see: %s help wake\n", res.Name, app.Name)
+		case res.Ping == store.PingActive && !*takeOver && !c.resolver().PublishesID(s.Client):
+			fmt.Fprintf(c.Stdout, "%s has a ping. It wakes the %s session that it was set for. If that was not you, repeat the join with --take-over, then the ping stops.\n", res.Name, s.Client)
 		}
 		if env := c.Getenv(app.Env("AS")); env != "" && env != res.Name && env != c.config.Owner {
 			fmt.Fprintf(c.Stdout, "Note: %s is set to %s and goes before the session.\n", app.Env("AS"), text.Clean(env))

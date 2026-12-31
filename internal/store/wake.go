@@ -51,12 +51,14 @@ type wakeFile struct {
 	// Stopped is set when a session took the name over that looks like the one before.
 	Stopped bool      `json:"stopped,omitempty"`
 	State   wakeState `json:"state"`
-	// Proposal is what the member wants. Nothing is ever sent to it.
+	// Proposal is what the member wants. It is never used before the owner confirmed it.
 	Proposal *proposal `json:"proposal,omitempty"`
 }
 
+// proposal is a URL or the arguments of a command.
 type proposal struct {
-	URL     string     `json:"url"`
+	URL     string     `json:"url,omitempty"`
+	Args    []string   `json:"args,omitempty"`
 	Session SessionKey `json:"session"`
 }
 
@@ -71,12 +73,28 @@ func (v wakeFile) status(session SessionKey) PingStatus {
 	return PingActive
 }
 
-// proposed returns the URL that waits for the owner. One of an earlier session is void.
-func (v wakeFile) proposed(session SessionKey) string {
-	if v.Proposal == nil || v.Proposal.Session != session {
-		return ""
+// proposed returns what waits for the owner. Its type is empty without a proposal. One of an earlier
+// session is void.
+func (v wakeFile) proposed(session SessionKey) wake.Method {
+	switch p := v.Proposal; {
+	case p == nil || p.Session != session:
+		return wake.Method{}
+	case p.URL != "":
+		return wake.Method{Type: wake.Webhook, URL: p.URL}
+	default:
+		return wake.Method{Type: wake.Command, Args: p.Args}
 	}
-	return v.Proposal.URL
+}
+
+// fill puts the values that belong to a member into a command.
+func fill(method wake.Method, name string, session SessionKey) (wake.Method, error) {
+	if method.Type != wake.Command {
+		return method, nil
+	}
+	if session.ID == "" && strings.Contains(strings.Join(method.Args, " "), "{session}") {
+		return method, fail(KindRefused, "%s has no session, so there is nothing to put in place of {session}", name)
+	}
+	return method.Fill(map[string]string{"session": session.ID, "name": name}), nil
 }
 
 // PingStatus says whether a member is pinged.
@@ -281,14 +299,20 @@ func pingTarget(ctx context.Context, q querier, by Member, name string, now time
 	return m, err
 }
 
-// ProposePing stores the URL that wakes the calling member, until the owner confirms it with SetPing.
-// It never touches a ping that is set. The result is false when the URL is in use already.
-func (s *Store) ProposePing(ctx context.Context, m Member, address string) (stored bool, status PingStatus, err error) {
-	if err := wake.CheckURL(address); err != nil {
-		return false, "", fail(KindInvalid, "%v", err)
+// ProposePing stores the URL or the command that wakes the calling member, until the owner confirms it
+// with SetPing. It never touches a ping that is set. It returns the proposal as the owner will see it.
+// stored is false when it is in use already.
+func (s *Store) ProposePing(ctx context.Context, m Member, method wake.Method) (proposed wake.Method, stored bool, status PingStatus, err error) {
+	if method.Type == wake.Command {
+		err = wake.CheckArgs(method.Args)
+	} else {
+		err = wake.CheckURL(method.URL)
+	}
+	if err != nil {
+		return method, false, "", fail(KindInvalid, "%v", err)
 	}
 	if m.Owner {
-		return false, "", fail(KindRefused, "an agent proposes its own wake URL, the owner uses: %s wake set NAME", app.Name)
+		return method, false, "", fail(KindRefused, "an agent proposes how to wake it, the owner uses: %s wake set NAME", app.Name)
 	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		session, err := sessionOf(ctx, tx, m.ID)
@@ -299,18 +323,21 @@ func (s *Store) ProposePing(ctx context.Context, m Member, address string) (stor
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+		if proposed, err = fill(method, m.Name, session); err != nil {
+			return err
+		}
 		status = v.status(session)
-		if stored = status != PingActive || v.Method.URL != address; !stored {
+		if stored = status != PingActive || !proposed.Same(v.Method); !stored {
 			return nil
 		}
-		v.Proposal = &proposal{address, session}
+		v.Proposal = &proposal{proposed.URL, proposed.Args, session}
 		return s.saveWake(m.Name, v)
 	})
-	return stored, status, err
+	return proposed, stored, status, err
 }
 
-// ProposedPing returns the URL that a member proposed, or nothing.
-func (s *Store) ProposedPing(ctx context.Context, by Member, name string) (address string, err error) {
+// ProposedPing returns what a member proposed. Its type is empty without a proposal.
+func (s *Store) ProposedPing(ctx context.Context, by Member, name string) (method wake.Method, err error) {
 	err = s.read(ctx, func(tx *sql.Tx) error {
 		m, err := pingTarget(ctx, tx, by, name, s.opt.Now())
 		if err != nil {
@@ -324,20 +351,20 @@ func (s *Store) ProposedPing(ctx context.Context, by Member, name string) (addre
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		address = v.proposed(session)
+		method = v.proposed(session)
 		return err
 	})
-	return address, err
+	return method, err
 }
 
 // SetPing gives a member a ping or replaces the one it has. Messages that are there already do not
 // cause one, unless they waited for the ping that is replaced. seen is the proposal that the owner knew
-// of. It is settled by that, a newer one stays.
-func (s *Store) SetPing(ctx context.Context, by Member, name string, method wake.Method, seen string) error {
+// of. It is settled by that, a newer one stays. It returns the method with the values of the member.
+func (s *Store) SetPing(ctx context.Context, by Member, name string, method, seen wake.Method) (wake.Method, error) {
 	if err := method.Check(); err != nil {
-		return fail(KindInvalid, "%v", err)
+		return method, fail(KindInvalid, "%v", err)
 	}
-	return s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, func(tx *sql.Tx) error {
 		m, err := pingTarget(ctx, tx, by, name, s.opt.Now())
 		if err != nil {
 			return err
@@ -356,12 +383,16 @@ func (s *Store) SetPing(ctx context.Context, by Member, name string, method wake
 		if v.Session, err = sessionOf(ctx, tx, m.ID); err != nil {
 			return err
 		}
-		if v.proposed(v.Session) == seen || v.proposed(v.Session) == method.URL {
+		if method, err = fill(method, name, v.Session); err != nil {
+			return err
+		}
+		if p := v.proposed(v.Session); p.Same(seen) || p.Same(method) {
 			v.Proposal = nil
 		}
 		v.Method, v.Stopped = method, false
 		return s.saveWake(name, v)
 	})
+	return method, err
 }
 
 // takenOver stops the ping of a name whose new session cannot be told from the one before. That is so
@@ -394,7 +425,7 @@ func (s *Store) pingToLose(name string, session SessionKey) (status PingStatus, 
 	case err != nil:
 		return PingStopped, false
 	}
-	return v.status(session), v.proposed(session) != ""
+	return v.status(session), v.proposed(session).Type != ""
 }
 
 // DropPing switches a ping off and deletes its secret and a proposal. It returns false when there was
@@ -431,9 +462,9 @@ func (s *Store) PingMethod(ctx context.Context, by Member, name string) (wake.Me
 			if session == (SessionKey{}) {
 				return fail(KindRefused, "the ping of %s is stopped, because no session has the name now", name)
 			}
-			return fail(KindRefused, "the ping of %s is stopped, because another session has the name now. Set it again with the URL of that session", name)
-		case status == PingOff && v.proposed(session) != "":
-			return fail(KindRefused, "%s proposed a wake URL that you have not confirmed yet, use: %s wake set %[1]s --as %[3]s", name, app.Name, by.Name)
+			return fail(KindRefused, "the ping of %s is stopped, because another session has the name now. Set it again for that session", name)
+		case status == PingOff && v.proposed(session).Type != "":
+			return fail(KindRefused, "%s proposed how to wake it and you have not confirmed that yet, use: %s wake set %[1]s --as %[3]s", name, app.Name, by.Name)
 		case status == PingOff:
 			return fail(KindNotFound, "%s has no ping", name)
 		}
@@ -705,17 +736,19 @@ func (s wakeState) report(waits bool, since, now int64) (Ping, bool) {
 }
 
 // PingInfo is the ping of a member as the owner sees it. It contains no secret and only the host of
-// the URL.
+// a URL. A command is there as a whole.
 type PingInfo struct {
 	Member string     `json:"member"`
 	Status PingStatus `json:"status"`
 	// Client is the client of the session that has the name. It is empty without one.
 	Client string `json:"client,omitempty"`
-	// Proposed is the host of a URL that waits for the owner, also while another one is active.
-	Proposed string    `json:"proposed,omitempty"`
-	Type     wake.Type `json:"type,omitempty"`
-	Target   string    `json:"target,omitempty"`
-	// Auth is hmac or bearer.
+	// Proposed is the host of a URL or the command that waits for the owner, also while another one is
+	// active.
+	Proposed     string    `json:"proposed,omitempty"`
+	ProposedType wake.Type `json:"proposed_type,omitempty"`
+	Type         wake.Type `json:"type,omitempty"`
+	Target       string    `json:"target,omitempty"`
+	// Auth is hmac or bearer. A command has none.
 	Auth string `json:"auth,omitempty"`
 	// PingedAt is the last ping that was sent, FailedAt a failure after it.
 	PingedAt *time.Time `json:"pinged_at"`
@@ -750,11 +783,14 @@ func (s *Store) PingInfos(ctx context.Context, by Member) ([]PingInfo, error) {
 				continue
 			}
 			info := PingInfo{Member: r.name, Status: v.status(r.session), Client: r.session.Client}
-			if address := v.proposed(r.session); address != "" {
-				info.Proposed = wake.Method{Type: wake.Webhook, URL: address}.Target()
+			if p := v.proposed(r.session); p.Type != "" {
+				info.Proposed, info.ProposedType = p.Target(), p.Type
 			}
 			if info.Status != PingOff {
-				info.Type, info.Target, info.Auth = v.Method.Type, v.Method.Target(), "hmac"
+				info.Type, info.Target = v.Method.Type, v.Method.Target()
+				if v.Method.Type == wake.Webhook {
+					info.Auth = "hmac"
+				}
 				if v.Method.Bearer {
 					info.Auth = "bearer"
 				}

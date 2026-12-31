@@ -20,9 +20,11 @@ import (
 type Options struct {
 	Store *store.Store
 	Owner store.Member
-	In    io.Reader
-	Out   io.Writer
-	Now   func() time.Time
+	// Home is the data directory.
+	Home string
+	In   io.Reader
+	Out  io.Writer
+	Now  func() time.Time
 	// MembersEvery is how often the app checks which sessions are live. A check starts a program on
 	// macOS.
 	MembersEvery time.Duration

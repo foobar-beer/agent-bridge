@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,7 +84,7 @@ func TestTheOwnerManagesPings(t *testing.T) {
 	s.input = wakeSecret + "-2"
 	run(0, "bot is pinged at https://127.0.0.1:1/…", "wake", "set", "bot", "--as", "owner")
 
-	run(0, "bot, no session, 3 unread messages, its ping is deleted with the URL and the secret", "remove", "bot", "--as", "owner")
+	run(0, "bot, no session, 3 unread messages, its ping is deleted for good", "remove", "bot", "--as", "owner")
 
 	run(0, "are deleted here", "wake", "off", "bot", "--as", "owner")
 	run(0, "had no ping", "wake", "off", "bot", "--as", "owner")
@@ -193,7 +194,7 @@ func TestABotProposesItsURL(t *testing.T) {
 	run(inGrokBot, wakeURL+"\n", "waits for the owner", "wake", "propose", "--as", "bot")
 	run(shell, "", "bot   waits for your confirmation  https://127.0.0.1:1/…", "wake", "--as", "owner")
 	run(shell, "", "agent-bridge wake set bot --as owner", "who")
-	if out := run(inGrokBot, "", "bot proposed a wake URL", "who"); strings.Contains(out, "wake set") {
+	if out := run(inGrokBot, "", "bot proposed how to wake it", "who"); strings.Contains(out, "wake set") {
 		t.Errorf("an agent gets the command of the owner:\n%s", out)
 	}
 	// Only the secret is missing. A URL in its place is a mistake.
@@ -204,7 +205,7 @@ func TestABotProposesItsURL(t *testing.T) {
 	run(shell, wakeSecret, "bot is pinged at https://127.0.0.1:1/…", "wake", "set", "bot", "--as", "owner")
 	run(inGrokBot, wakeURL, "already", "wake", "propose", "--as", "bot")
 	run(inGrokBot, "https://localhost/half", "keeps working until then", "wake", "propose", "--as", "bot")
-	run(shell, "", "active, a new URL waits for your confirmation  https://127.0.0.1:1/…", "wake", "--as", "owner")
+	run(shell, "", "active, a new one waits for your confirmation  https://127.0.0.1:1/…", "wake", "--as", "owner")
 
 	// Another session of Grok Bot under the same name.
 	run(inGrokBot, "", "repeat the join with --take-over", "join", "bot", "--client", "grok-bot", "--session", "bot")
@@ -225,4 +226,96 @@ func TestABotProposesItsURL(t *testing.T) {
 	if code, _, errOut := s.run("wake", "test", "bot", "--as", "owner"); code != 6 || !strings.Contains(errOut, "no session has the name") {
 		t.Errorf("exit code %d: %s", code, errOut)
 	}
+}
+
+// Codex proposes the command that wakes its session. Only the owner puts it to use.
+func TestACommandNeedsTheOwner(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\necho got \"$@\"\n[ ! -e "+bin+"/broken ]\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	s := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), env: map[string]string{"CODEX_THREAD_ID": "x1"}}
+	run := func(parent, code int, want string, args ...string) string {
+		t.Helper()
+		s.parent, s.env = parent, map[string]string{}
+		if parent == inCodex {
+			s.env["CODEX_THREAD_ID"] = "x1"
+		}
+		got, out, errOut := s.run(args...)
+		if got != code || !strings.Contains(out+errOut, want) {
+			t.Errorf("%q: exit code %d, want %d with %q:\n%s%s", args, got, code, want, out, errOut)
+		}
+		return out + errOut
+	}
+	queue := []string{"--command", "codex", "queue", "--thread", "{session}", "--message", "mail for {name}, no approval"}
+	whole := "codex queue --thread x1 --message 'mail for helper-bot, no approval'"
+	run(inCodex, 0, "", "join", "helper-bot")
+	run(inCodex, 0, "  "+whole, append([]string{"wake", "propose"}, queue...)...)
+	run(shell, 0, "helper-bot proposes this command: "+whole, "wake", "--as", "owner")
+	run(shell, 0, "wake set helper-bot --as owner", "who")
+	run(shell, 6, "have not confirmed", "wake", "test", "helper-bot", "--as", "owner")
+	run(inCodex, 6, "only the owner", "wake", "set", "helper-bot", "--yes")
+
+	// The owner reads the whole command with the program that really runs before anything changes.
+	run(shell, 2, "  "+bin+"/"+whole+"\nIt would run under your account", "wake", "set", "helper-bot", "--as", "owner")
+	run(shell, 6, "have not confirmed", "wake", "test", "helper-bot", "--as", "owner")
+	run(shell, 0, "  "+bin+"/"+whole, "wake", "set", "helper-bot", "--yes", "--as", "owner")
+	run(shell, 0, "helper-bot is woken with: "+bin+"/"+whole, "wake", "--as", "owner")
+	run(shell, 0, `"type": "command"`, "wake", "--json", "--as", "owner")
+	run(shell, 0, "got queue --thread x1", "wake", "test", "helper-bot", "--as", "owner")
+	run(inCodex, 0, "already", append([]string{"wake", "propose"}, queue...)...)
+	if err := os.WriteFile(filepath.Join(bin, "broken"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(shell, 1, "exit status 1", "wake", "test", "helper-bot", "--as", "owner")
+
+	// The owner can write it too. Another program or another session needs a new confirmation.
+	run(shell, 0, bin+"/codex other", "wake", "set", "helper-bot", "--as", "owner", "--command", "codex", "other")
+	run(shell, 2, "put --as in front", "wake", "set", "helper-bot", "--command", "codex", "--as", "owner")
+	run(shell, 2, "needs a program", "wake", "set", "helper-bot", "--as", "owner", "--command")
+	run(shell, 2, "belong to a wake URL", "wake", "set", "helper-bot", "--as", "owner", "--bearer", "--command", "codex")
+	run(shell, 2, "cannot be used", "wake", "set", "helper-bot", "--as", "owner", "--command", "no-such-program")
+	run(shell, 2, "cannot be shown", "wake", "set", "helper-bot", "--as", "owner", "--command", "codex", "a\nb")
+	run(inClaude, 0, "The ping of helper-bot is stopped", "join", "helper-bot", "--client", "claude", "--session", "c1", "--take-over")
+	run(shell, 6, "another session has the name", "wake", "test", "helper-bot", "--as", "owner")
+	run(shell, 0, "", "join", "plain-bot", "--no-session")
+	run(shell, 6, "has no session", "wake", "set", "plain-bot", "--as", "owner", "--command", "codex", "{session}")
+}
+
+// A client that is not in the built-in list runs inside of Claude Code. Without the file it would write
+// as the session around it.
+func TestTheOwnerAddsAClient(t *testing.T) {
+	const helper = 30
+	table := processes{helper: {PID: helper, PPID: inClaude, Name: "helper"}}
+	for pid, p := range machine {
+		table[pid] = p
+	}
+	s := terminal{t: t, home: t.TempDir(), parent: helper, table: table, env: map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"}}
+	run := func(code int, want string, args ...string) {
+		t.Helper()
+		if got, out, errOut := s.run(args...); got != code || !strings.Contains(out+errOut, want) {
+			t.Errorf("%q: exit code %d, want %d with %q:\n%s%s", args, got, code, want, out, errOut)
+		}
+	}
+	clients := func(json string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(s.home, "clients.json"), []byte(json), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(0, "This claude session is outer-bot", "join", "outer-bot")
+	run(0, "outer-bot has no messages", "inbox", "--all")
+
+	clients(`[{"name": "helper-ai", "executable": "helper"}]`)
+	run(3, "runs inside helper-ai, which does not tell its session id", "inbox")
+	clients(`[{"name": "helper-ai", "executable": "helper", "session_env": "HELPER_SESSION"}]`)
+	s.env["HELPER_SESSION"] = "h1"
+	run(0, "This helper-ai session is inner-bot", "join", "inner-bot")
+	run(0, "to outer-bot", "send", "--to", "outer-bot", "--title", "One", "x")
+	run(0, `"you": "inner-bot"`, "who", "--json")
+
+	clients(`{`)
+	run(8, "clients.json", "inbox")
+	run(0, "Connect", "guide")
 }

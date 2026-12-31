@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -19,9 +20,13 @@ import (
 
 var hook = wake.Method{Type: wake.Webhook, URL: "https://example.com/hook/half", Secret: "other-half"}
 
+func webhook(url string) wake.Method { return wake.Method{Type: wake.Webhook, URL: url} }
+
+func second(_ wake.Method, err error) error { return err }
+
 func (w *world) setPing(name string) {
 	w.Helper()
-	w.check(w.SetPing(w.Context(), w.owner, name, hook, ""))
+	w.check(second(w.SetPing(w.Context(), w.owner, name, hook, wake.Method{})))
 }
 
 // claim returns who gets a ping and how long it has to wait, or an empty text.
@@ -32,7 +37,7 @@ func (w *world) claim(by string) string {
 	if job == nil {
 		return ""
 	}
-	if job.Method != hook {
+	if !reflect.DeepEqual(job.Method, hook) {
 		w.Errorf("the method is %#v", job.Method)
 	}
 	return fmt.Sprint(job.Member, " ", job.Wait)
@@ -84,16 +89,16 @@ func TestAPingIsOffUntilTheOwnerSetsIt(t *testing.T) {
 		t.Errorf("there is a directory for pings: %v", err)
 	}
 
-	w.refused(KindRefused, w.SetPing(ctx, b, "beta", hook, ""))
+	w.refused(KindRefused, second(w.SetPing(ctx, b, "beta", hook, wake.Method{})))
 	_, err := w.PingInfos(ctx, b)
 	w.refused(KindRefused, err)
 	_, err = w.PingMethod(ctx, b, "beta")
 	w.refused(KindRefused, err)
 	_, err = w.DropPing(ctx, b, "beta")
 	w.refused(KindRefused, err)
-	w.refused(KindNotFound, w.SetPing(ctx, w.owner, "nobody", hook, ""))
-	w.refused(KindRefused, w.SetPing(ctx, w.owner, "owner", hook, ""))
-	w.refused(KindInvalid, w.SetPing(ctx, w.owner, "beta", wake.Method{Type: wake.Webhook, URL: "http://example.com/half", Secret: "x"}, ""))
+	w.refused(KindNotFound, second(w.SetPing(ctx, w.owner, "nobody", hook, wake.Method{})))
+	w.refused(KindRefused, second(w.SetPing(ctx, w.owner, "owner", hook, wake.Method{})))
+	w.refused(KindInvalid, second(w.SetPing(ctx, w.owner, "beta", wake.Method{Type: wake.Webhook, URL: "http://example.com/half", Secret: "x"}, wake.Method{})))
 
 	// The message from before does not cost a ping, the next one does.
 	w.setPing("beta")
@@ -358,7 +363,7 @@ func TestAFileThatOthersCanReadIsNotUsed(t *testing.T) {
 
 func (w *world) propose(m Member, url string) {
 	w.Helper()
-	stored, _, err := w.ProposePing(w.Context(), m, url)
+	_, stored, _, err := w.ProposePing(w.Context(), m, webhook(url))
 	w.check(err)
 	w.same("stored", stored, true)
 }
@@ -393,17 +398,17 @@ func TestAProposalNeedsTheOwner(t *testing.T) {
 	w.refused(KindRefused, err)
 	_, err = w.ProposedPing(ctx, b, "beta")
 	w.refused(KindRefused, err)
-	_, _, err = w.ProposePing(ctx, w.owner, hook.URL)
+	_, _, _, err = w.ProposePing(ctx, w.owner, webhook(hook.URL))
 	w.refused(KindRefused, err)
-	_, _, err = w.ProposePing(ctx, b, "http://example.com/half")
+	_, _, _, err = w.ProposePing(ctx, b, webhook("http://example.com/half"))
 	w.refused(KindInvalid, err)
 
 	confirm := func(address string) {
 		t.Helper()
-		url, err := w.ProposedPing(ctx, w.owner, "beta")
+		proposed, err := w.ProposedPing(ctx, w.owner, "beta")
 		w.check(err)
-		w.same("proposed", url, address)
-		w.check(w.SetPing(ctx, w.owner, "beta", wake.Method{Type: wake.Webhook, URL: url, Secret: "x"}, url))
+		w.same("proposed", proposed, webhook(address))
+		w.check(second(w.SetPing(ctx, w.owner, "beta", wake.Method{Type: wake.Webhook, URL: address, Secret: "x"}, proposed)))
 	}
 	confirm("https://example.com/hook/half-of-beta")
 	w.same("status", w.status("beta"), "active false")
@@ -414,7 +419,7 @@ func TestAProposalNeedsTheOwner(t *testing.T) {
 	w.finish("p", "beta", wake.Accepted)
 
 	// The same URL again is no news. Another one leaves the ping as it is until the owner confirms it.
-	stored, _, err := w.ProposePing(ctx, b, job.Method.URL)
+	_, stored, _, err := w.ProposePing(ctx, b, webhook(job.Method.URL))
 	w.check(err)
 	w.same("stored", stored, false)
 	w.propose(b, "https://example.com/new")
@@ -425,7 +430,7 @@ func TestAProposalNeedsTheOwner(t *testing.T) {
 
 	// A proposal that comes while the owner types the secret for the one before is not lost.
 	w.propose(b, "https://example.com/newer")
-	w.check(w.SetPing(ctx, w.owner, "beta", hook, "https://example.com/new"))
+	w.check(second(w.SetPing(ctx, w.owner, "beta", hook, webhook("https://example.com/new"))))
 	w.same("status", w.status("beta"), "active true")
 	confirm("https://example.com/newer")
 	dropped, err := w.DropPing(ctx, w.owner, "beta")

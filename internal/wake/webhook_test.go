@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func TestTheRequestIsSignedAndSaysNothing(t *testing.T) {
 		t.Errorf("the signature is %s", got)
 	}
 	m := hook("")
-	if res := m.Do(t.Context()); res != (Result{Accepted, "HTTP 200", 200}) {
+	if res := m.Do(t.Context(), nil); res != (Result{Accepted, "HTTP 200", 200}) {
 		t.Fatalf("the result is %+v", res)
 	}
 	r := <-requests
@@ -63,7 +64,7 @@ func TestTheRequestIsSignedAndSaysNothing(t *testing.T) {
 		t.Errorf("a signed request contains the secret: %s", all)
 	}
 	m.Bearer = true
-	m.Do(t.Context())
+	m.Do(t.Context(), nil)
 	r = <-requests
 	if r.Header.Get("Authorization") != "Bearer "+secret || r.Header.Get("X-Hub-Signature-256") != "" {
 		t.Errorf("the headers with bearer are %v", r.Header)
@@ -88,9 +89,13 @@ func TestResultsNeverContainTheAddressOrTheSecret(t *testing.T) {
 		{"nobody listens", "https://" + closed.Addr().String() + hiddenPath, Unreachable, "connection refused", 0},
 		{"no TLS", strings.Replace(server.URL, "https", "http", 1) + hiddenPath, Unreachable, "https://", 0},
 	} {
-		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		limit := Timeout
+		if c.outcome == Unanswered {
+			limit = time.Second
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), limit)
 		m := Method{Type: Webhook, URL: c.url, Secret: secret}
-		res := m.Do(ctx)
+		res := m.Do(ctx, nil)
 		cancel()
 		if res.Outcome != c.outcome || !strings.Contains(res.Detail, c.detail) {
 			t.Errorf("%s: the result is %+v", c.name, res)
@@ -124,7 +129,7 @@ func TestCheck(t *testing.T) {
 	// What is stored comes back.
 	raw, err := json.Marshal(hook(""))
 	var m Method
-	if err != nil || json.Unmarshal(raw, &m) != nil || m != hook("") {
+	if err != nil || json.Unmarshal(raw, &m) != nil || !reflect.DeepEqual(m, hook("")) {
 		t.Errorf("%v %#v", err, m)
 	}
 }

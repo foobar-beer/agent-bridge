@@ -45,7 +45,7 @@ func Watcher(m store.MemberStatus) string {
 func PingNotice(m store.MemberStatus) (notice string, todo bool) {
 	switch {
 	case m.PingProposed:
-		return m.Name + " proposed a wake URL. It is not used before the owner confirms it.", true
+		return m.Name + " proposed how to wake it. That is not used before the owner confirms it.", true
 	case m.Ping == store.PingStopped && m.Presence == store.NoSession:
 		return "The ping of " + m.Name + " is stopped, because no session has the name now.", false
 	case m.Ping == store.PingStopped:
@@ -131,10 +131,10 @@ func Leaving(m store.RemovedMember) string {
 		s += ", " + Count(m.Unread, "unread message")
 	}
 	if m.Ping != store.PingOff {
-		s += ", its ping is deleted with the URL and the secret"
+		s += ", its ping is deleted for good"
 	}
 	if m.PingProposed {
-		s += ", its proposed wake URL is deleted"
+		s += ", its proposal for a ping is deleted"
 	}
 	return s
 }

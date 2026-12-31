@@ -77,6 +77,9 @@ type call struct {
 	store   *store.Store
 	config  config.Config
 	home    string
+	// clients are the AI clients that the owner added, badClients says why they cannot be read.
+	clients    []identity.Client
+	badClients error
 	// ignored explains why the environment variable did not decide who is calling.
 	ignored string
 }
@@ -122,6 +125,11 @@ func Run(ctx context.Context, args []string, env Env) int {
 		// Parsing stopped at the mistake, maybe before it reached --json.
 		c.json = wantsJSON(args)
 		return c.fail(cmd, err)
+	}
+	// The clients decide who is calling, which some commands ask before they open the mailbox. An error
+	// comes up there.
+	if home, err := config.Home(env.Getenv); err == nil {
+		c.clients, c.badClients = config.Clients(home)
 	}
 	err = c.checkCaller()
 	if err == nil {
@@ -218,6 +226,9 @@ func (c *call) open(ctx context.Context) error {
 	if c.config, err = config.Load(c.home); err != nil {
 		return err
 	}
+	if c.badClients != nil {
+		return c.badClients
+	}
 	c.store, err = store.Open(ctx, c.home, store.Options{
 		Config: c.config,
 		Now:    c.Now,
@@ -231,7 +242,7 @@ func (c *call) open(ctx context.Context) error {
 }
 
 func (c *call) resolver() identity.Resolver {
-	return identity.Resolver{Table: c.Table, Getenv: c.Getenv, Parent: c.Parent}
+	return identity.Resolver{Table: c.Table, Getenv: c.Getenv, Parent: c.Parent, Extra: c.clients}
 }
 
 // caller is either a named member or a session.
@@ -288,7 +299,7 @@ func (c *call) member(ctx context.Context) (store.Member, error) {
 // name leaves the binding alone.
 func (c *call) named(ctx context.Context, name string) (store.Member, error) {
 	m, err := c.store.MemberByName(ctx, name)
-	if err != nil || m.Client == "" || identity.PublishesID(m.Client) {
+	if err != nil || m.Client == "" || c.resolver().PublishesID(m.Client) {
 		return m, err
 	}
 	if client, p, ok := c.resolver().Nearest(); ok && client.Name == m.Client {

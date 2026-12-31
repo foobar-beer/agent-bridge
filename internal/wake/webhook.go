@@ -14,14 +14,10 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
-	"time"
 	"unicode"
 
 	"github.com/foobar-beer/agent-bridge/internal/app"
 )
-
-// Timeout is how long one request may take.
-const Timeout = 10 * time.Second
 
 // roots replaces the certificates of the system in tests.
 var roots *x509.CertPool
