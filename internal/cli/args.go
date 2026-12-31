@@ -54,6 +54,20 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	return rest, nil
 }
 
+// wantsJSON looks for --json without parsing, for errors in the arguments themselves.
+func wantsJSON(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if m := flagLike.FindStringSubmatch(a); m != nil && m[1] == "json" {
+			on, err := strconv.ParseBool(strings.TrimPrefix(m[2], "="))
+			return m[2] == "" || err != nil || on
+		}
+	}
+	return false
+}
+
 // names is a flag that can be repeated and that accepts a list separated by commas.
 type names []string
 

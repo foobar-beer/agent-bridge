@@ -29,6 +29,7 @@ const (
 	exitNameInUse = 5 // another session has the name
 	exitRefused   = 6 // a rule of the mailbox forbids it
 	exitNewer     = 7 // the database belongs to a newer version of the program
+	exitConfig    = 8 // the configuration file cannot be used
 )
 
 // Env is everything a command uses from its surroundings.
@@ -73,6 +74,8 @@ type call struct {
 	store   *store.Store
 	config  config.Config
 	home    string
+	// ignored explains why the environment variable did not decide who is calling.
+	ignored string
 }
 
 // Run executes one command and returns the exit code.
@@ -81,6 +84,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 		fmt.Fprint(env.Stderr, overview())
 		return exitUsage
 	}
+	c, all := &call{Env: env}, args
 	name, args := args[0], args[1:]
 	switch name {
 	case "help", "-h", "--help":
@@ -94,11 +98,10 @@ func Run(ctx context.Context, args []string, env Env) int {
 	}
 	cmd, ok := find(name)
 	if !ok {
-		fmt.Fprintf(env.Stderr, "%s: there is no command %q, see: %s help\n", app.Name, name, app.Name)
-		return exitUsage
+		c.json = wantsJSON(all)
+		return c.fail(command{usage: "COMMAND [flags]"}, usagef("there is no command %q, see: %s help", name, app.Name))
 	}
 
-	c := &call{Env: env}
 	fs := flag.NewFlagSet(cmd.name, flag.ContinueOnError)
 	fs.BoolVar(&c.json, "json", false, "print JSON")
 	if cmd.caller {
@@ -112,9 +115,12 @@ func Run(ctx context.Context, args []string, env Env) int {
 		fmt.Fprint(env.Stdout, commandHelp(cmd, fs))
 		return exitOK
 	}
-	if err == nil {
-		err = c.checkCaller()
+	if err != nil {
+		// Parsing stopped at the mistake, maybe before it reached --json.
+		c.json = wantsJSON(args)
+		return c.fail(cmd, err)
 	}
+	err = c.checkCaller()
 	if err == nil {
 		err = run(ctx, c, rest)
 	}
@@ -124,9 +130,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 	if err == nil {
 		return exitOK
 	}
-	code, kind := classify(err)
-	c.printError(cmd, kind, err)
-	return code
+	return c.fail(cmd, err)
 }
 
 func (c *call) checkCaller() error {
@@ -143,7 +147,10 @@ func classify(err error) (int, string) {
 	var usage *usageError
 	var unknown *identity.UnknownError
 	var rule *store.Error
+	var bad *config.Error
 	switch {
+	case errors.As(err, &bad):
+		return exitConfig, "invalid_config"
 	case errors.As(err, &usage):
 		return exitUsage, "usage"
 	case errors.As(err, &unknown):
@@ -161,20 +168,27 @@ func classify(err error) (int, string) {
 	return exitError, "error"
 }
 
-func (c *call) printError(cmd command, kind string, err error) {
-	if c.json {
-		writeJSON(c.Stderr, map[string]any{"error": map[string]string{"code": kind, "message": err.Error()}})
-		return
+// fail prints an error and returns its exit code.
+func (c *call) fail(cmd command, err error) int {
+	code, kind := classify(err)
+	message := err.Error()
+	if code == exitCaller && c.ignored != "" {
+		message += ". " + c.ignored
 	}
-	fmt.Fprintf(c.Stderr, "%s %s: %s\n", app.Name, cmd.name, display(err.Error()))
-	switch kind {
-	case "usage":
+	if c.json {
+		writeJSON(c.Stderr, map[string]any{"error": map[string]string{"code": kind, "message": message}})
+		return code
+	}
+	fmt.Fprintf(c.Stderr, "%s: %s\n", strings.TrimSpace(app.Name+" "+cmd.name), display(message))
+	switch {
+	case kind == "usage":
 		fmt.Fprintf(c.Stderr, "Usage: %s %s\n", app.Name, cmd.usage)
-	case "unknown_caller":
+	case kind == "unknown_caller" && c.ignored == "":
 		fmt.Fprintf(c.Stderr, "Say who you are with --as NAME or with %s.\n", app.Env("AS"))
-	case string(store.KindNotJoined):
+	case kind == string(store.KindNotJoined):
 		fmt.Fprintf(c.Stderr, "Join first: %s join NAME\n", app.Name)
 	}
+	return code
 }
 
 // open opens the mailbox on first use.
@@ -220,10 +234,12 @@ func (c *call) who() (caller, error) {
 	if name := c.Getenv(app.Env("AS")); name != "" {
 		// The owner may export the variable in a shell profile. AI sessions started from that shell
 		// inherit it and must not write as the owner because of that.
-		_, _, inside := r.Nearest()
+		client, _, inside := r.Nearest()
 		if name != c.config.Owner || !inside {
 			return caller{name: name}, nil
 		}
+		c.ignored = fmt.Sprintf("%s=%s was ignored, because it names the owner and this runs inside %s. The owner adds --as %[2]s to the command, an agent adds --as with its own name",
+			app.Env("AS"), name, client.Name)
 	}
 	s, err := r.Session()
 	return caller{session: s}, err
@@ -273,6 +289,7 @@ Exit codes:
   5  the name belongs to another session
   6  a rule of the mailbox forbids it
   7  the database belongs to a newer version of the program
+  8  config.json is not valid
 `, app.Name, app.Env("AS"))
 	return b.String()
 }

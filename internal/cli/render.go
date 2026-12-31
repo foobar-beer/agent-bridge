@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -52,6 +53,16 @@ func writeJSON(w io.Writer, v any) error {
 	}
 	_, err := w.Write(escapeControls(b.Bytes()))
 	return err
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:-]+$`)
+
+// quote writes a value the way a POSIX shell reads it back.
+func quote(s string) string {
+	if plainWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func count(n int, what string) string {

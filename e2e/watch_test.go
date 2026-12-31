@@ -119,6 +119,95 @@ func TestANewerWatcherReplacesTheOlderOne(t *testing.T) {
 	}
 }
 
+// The printed command is run as it is, by a shell that knows nothing about the watcher.
+func TestTheAnnouncedCommandWorks(t *testing.T) {
+	odd := `it's "$HOME" $(id) \ *`
+	for name, c := range map[string]struct {
+		join, watch []string
+		client      func(command ...string) []string
+	}{
+		"explicit session": {
+			join:  []string{bridge, "join", "receiver", "--client", "script", "--session", odd},
+			watch: []string{bridge, "watch", "--client", "script", "--session", odd},
+		},
+		"flag":     {join: []string{bridge, "join", "receiver"}, watch: []string{bridge, "watch", "--as", "receiver"}},
+		"variable": {join: []string{bridge, "join", "receiver"}, watch: []string{"env", "AGENT_BRIDGE_AS=receiver", bridge, "watch"}},
+		"client process": {
+			join:   inClaude("c1", bridge, "join", "receiver"),
+			watch:  inClaude("c1", bridge, "watch"),
+			client: func(command ...string) []string { return inClaude("c1", command...) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBox(t)
+			b.member("sender")
+			if c.client == nil {
+				// No session id, as in a client that does not publish one.
+				c.client = func(command ...string) []string { return append([]string{claude, "--"}, command...) }
+			}
+			b.runAll(0, c.join)
+			b.send("--as", "sender", "--to", "receiver", "--title", "One", "the body")
+			line := b.watch(c.watch[0], c.watch[1:]...).next(startup)
+			_, command, ok := strings.Cut(line, "Read it with: ")
+			if !ok {
+				t.Fatalf("the watcher printed %q", line)
+			}
+			if r := b.runAll(0, c.client("sh", "-c", command)); !strings.Contains(r.out, "the body") || !strings.Contains(r.out, "To receiver (read)") {
+				t.Errorf("%s printed\n%s", command, r.out)
+			}
+			type notice struct {
+				Type, Read string
+			}
+			b.send("--as", "sender", "--thread", "1", "second")
+			line = b.watch(c.watch[0], append(c.watch[1:], "--json")...).next(startup)
+			if n := parseJSON[notice](t, line); n.Type != "message" || !strings.Contains(b.runAll(0, c.client("sh", "-c", n.Read)).out, "second") {
+				t.Errorf("the JSON notice is %+v", n)
+			}
+		})
+	}
+}
+
+func TestAPauseHoldsBackTheAgentsAndNotTheOwner(t *testing.T) {
+	b := newBox(t)
+	b.configure(`{"owner": "jane", "pause": {"messages": 3, "window": "1h"}}`)
+	b.member("sender", "receiver")
+	agent := b.watch(bridge, "watch", "--as", "receiver")
+	owner := b.watch(bridge, "watch", "--as", "jane")
+	eventually(t, startup, "both watchers run", func() bool {
+		w := b.who()
+		return w.member("receiver").Watching && w.member("jane").Watching
+	})
+
+	m1 := b.send("--as", "sender", "--to", "receiver", "--title", "Loop", "x")
+	id := fmt.Sprint(m1.ThreadID)
+	m2 := b.send("--as", "sender", "--thread", id, "x")
+	agent.expect(onTime, m1.ID, m2.ID)
+	m3 := b.send("--as", "sender", "--thread", id, "x")
+	paused := fmt.Sprintf(`t%s "Loop" is paused, because it got too many messages without you. Read it with: agent-bridge thread show t%[1]s`, id)
+	if line := owner.next(onTime); line != paused {
+		t.Fatalf("the owner's watcher printed %q, want %q", line, paused)
+	}
+
+	// More messages do not announce the pause again. One that needs the owner reaches only the owner.
+	m4 := b.send("--as", "sender", "--thread", id, "x")
+	m5 := b.send("--as", "sender", "--thread", id, "--needs-owner", "x")
+	owner.expect(onTime, m5.ID)
+	owner.silent(1200 * time.Millisecond)
+	agent.silent(100 * time.Millisecond)
+
+	b.ok("thread", "continue", id, "--as", "jane")
+	agent.expect(onTime, m3.ID, m4.ID, m5.ID)
+	owner.silent(1200 * time.Millisecond)
+
+	// The next pause is a new one.
+	for range 3 {
+		b.send("--as", "sender", "--thread", id, "x")
+	}
+	if line := owner.next(onTime); line != paused {
+		t.Errorf("at the second pause the owner's watcher printed %q", line)
+	}
+}
+
 func TestAPausedThreadWakesNobodyUntilTheOwnerContinues(t *testing.T) {
 	b := newBox(t)
 	b.configure(`{"owner": "jane", "pause": {"messages": 3, "window": "1h"}}`)

@@ -114,6 +114,45 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+func TestErrorsInTheArgumentsAreJSONToo(t *testing.T) {
+	b := newBox(t)
+	b.member("alpha")
+	type failure struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	for _, args := range [][]string{
+		{"nonsense", "--json"}, {"--json", "who"}, {"help", "nonsense", "--json"},
+		{"who", "--nonsense", "--json"}, {"who", "--json", "--nonsense"}, {"inbox", "--json", "--as"},
+	} {
+		r := b.run(2, bridge, args...)
+		if got := parseJSON[failure](t, r.errOut).Error; got.Code != "usage" || got.Message == "" {
+			t.Errorf("%q: the error is %+v", args, got)
+		}
+	}
+	// Here --json is text.
+	for _, args := range [][]string{{"nonsense"}, {"who", "--nonsense", "--", "--json"}} {
+		if r := b.run(2, bridge, args...); strings.HasPrefix(r.errOut, "{") {
+			t.Errorf("%q: the error is %q", args, r.errOut)
+		}
+	}
+}
+
+func TestEveryBadConfigurationHasOneExitCode(t *testing.T) {
+	b := newBox(t)
+	b.member("alpha")
+	for _, text := range []string{
+		"nonsense", `{"pauze": {}}`, `{"pause": {"messages": 0}}`, `{"pause": {"window": "10"}}`, `{"owner": "Jane Doe"}`, `{"owner": "claude"}`, `{"owner": "alpha"}`,
+	} {
+		b.configure(text)
+		if r := b.run(8, bridge, "who"); !strings.Contains(r.errOut, "config.json") {
+			t.Errorf("%s: the error is %q", text, r.errOut)
+		}
+		if r := b.run(8, bridge, "who", "--json"); !strings.Contains(r.errOut, `"invalid_config"`) {
+			t.Errorf("%s: the JSON error is %q", text, r.errOut)
+		}
+	}
+}
+
 func TestOnlyTheUserCanReadTheMailbox(t *testing.T) {
 	b := newBox(t)
 	b.member("alpha", "beta")

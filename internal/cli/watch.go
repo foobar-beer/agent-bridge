@@ -58,7 +58,7 @@ func watch(*flag.FlagSet) runner {
 		}
 		defer run.Close(context.WithoutCancel(ctx))
 
-		err = c.follow(ctx, run, c.lifeline(w))
+		err = c.follow(ctx, run, w)
 		if errors.Is(err, store.ErrReplaced) || ctx.Err() != nil {
 			return nil
 		}
@@ -82,7 +82,8 @@ func (c *call) lifeline(w caller) proc.Process {
 	return p
 }
 
-func (c *call) follow(ctx context.Context, run *store.Watch, client proc.Process) error {
+func (c *call) follow(ctx context.Context, run *store.Watch, w caller) error {
+	client := c.lifeline(w)
 	poll := time.NewTicker(pollEvery)
 	defer poll.Stop()
 	checked := time.Now()
@@ -91,7 +92,7 @@ func (c *call) follow(ctx context.Context, run *store.Watch, client proc.Process
 		if err != nil {
 			return err
 		}
-		if err := c.announce(notices); err != nil {
+		if err := c.announce(notices, w); err != nil {
 			return err
 		}
 		select {
@@ -108,17 +109,30 @@ func (c *call) follow(ctx context.Context, run *store.Watch, client proc.Process
 	}
 }
 
-// announce prints one line per message in a single write, so that a client sees a backlog as one
+// identityFlags returns the flags that make a printed command act for the same member in another
+// shell. A session that was found through its client process needs none, because the client's shells
+// find it the same way.
+func (c *call) identityFlags(w caller) string {
+	switch {
+	case w.name != "":
+		return " --as " + quote(w.name)
+	case c.client != "":
+		return " --client " + quote(c.client) + " --session " + quote(c.session)
+	}
+	return ""
+}
+
+// announce prints one line per notice in a single write, so that a client sees a backlog as one
 // event where it groups lines.
-func (c *call) announce(notices []store.Notice) error {
+func (c *call) announce(notices []store.Notice, w caller) error {
 	if len(notices) == 0 {
 		return nil
 	}
 	var b bytes.Buffer
 	for _, n := range notices {
-		command := fmt.Sprintf("%s read m%d", app.Name, n.ID)
-		if c.as != "" {
-			command += " --as " + c.as
+		command := fmt.Sprintf("%s read m%d", app.Name, n.ID) + c.identityFlags(w)
+		if n.Type == store.ThreadPause {
+			command = fmt.Sprintf("%s thread show t%d", app.Name, n.ThreadID)
 		}
 		if c.json {
 			line, err := json.Marshal(struct {
@@ -129,6 +143,10 @@ func (c *call) announce(notices []store.Notice) error {
 				return err
 			}
 			b.Write(append(escapeControls(line), '\n'))
+			continue
+		}
+		if n.Type == store.ThreadPause {
+			fmt.Fprintf(&b, "t%d %q is paused, because it got too many messages without you. Read it with: %s\n", n.ThreadID, n.ThreadTitle, command)
 			continue
 		}
 		owner := ""

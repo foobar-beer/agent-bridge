@@ -87,7 +87,7 @@ func (b box) configure(json string) {
 // inside a real AI session.
 func (b box) command(name string, args ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
-	cmd.Env = []string{"AGENT_BRIDGE_HOME=" + b.home, "HOME=" + filepath.Dir(b.home), "PATH=" + os.Getenv("PATH")}
+	cmd.Env = []string{"AGENT_BRIDGE_HOME=" + b.home, "HOME=" + filepath.Dir(b.home), "PATH=" + filepath.Dir(bridge) + ":" + os.Getenv("PATH")}
 	return cmd
 }
 

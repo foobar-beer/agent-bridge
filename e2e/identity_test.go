@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -72,6 +73,43 @@ func TestANameSurvivesAResume(t *testing.T) {
 
 	// Another session of the same client is somebody else.
 	b.runAll(3, inClaude("c9", bridge, "inbox"))
+}
+
+func TestAJoinWithoutASessionLeavesTheSessionAlone(t *testing.T) {
+	b := newBox(t)
+	noSession := []string{claude, "--", bridge, "join", "receiver"}
+	// Without a holder it creates the mailbox. It can be repeated.
+	b.runAll(0, noSession)
+	b.runAll(0, noSession)
+
+	b.runAll(0, inClaude("c1", bridge, "join", "receiver"))
+	if p := b.who().member("receiver").Presence; p != "away" {
+		t.Fatalf("the presence is %q, want away", p)
+	}
+	if r := b.runAll(5, noSession); r.out != "" || !strings.Contains(r.errOut, "is away and can come back") {
+		t.Errorf("the output is %q and %q", r.out, r.errOut)
+	}
+	b.runAll(0, inClaude("c1", bridge, "inbox"))
+	b.runAll(0, append(noSession, "--take-over"))
+	b.runAll(3, inClaude("c1", bridge, "inbox"))
+}
+
+func TestAnIgnoredOwnerVariableIsExplained(t *testing.T) {
+	b := newBox(t)
+	b.configure(`{"owner": "jane"}`)
+	r := b.run(3, claude, "AGENT_BRIDGE_AS=jane", "--", bridge, "inbox")
+	if !strings.Contains(r.errOut, "AGENT_BRIDGE_AS=jane was ignored") || !strings.Contains(r.errOut, "--as jane") ||
+		strings.Contains(r.errOut, "or with AGENT_BRIDGE_AS") {
+		t.Errorf("the error is %q", r.errOut)
+	}
+	r = b.run(3, claude, "AGENT_BRIDGE_AS=jane", "CLAUDE_CODE_SESSION_ID=c1", "--", bridge, "inbox", "--json")
+	if !strings.Contains(r.errOut, "AGENT_BRIDGE_AS=jane was ignored") {
+		t.Errorf("the JSON error is %q", r.errOut)
+	}
+	// Without the variable the hint names it.
+	if r = b.run(3, claude, "--", bridge, "inbox"); !strings.Contains(r.errOut, "or with AGENT_BRIDGE_AS") {
+		t.Errorf("the error without the variable is %q", r.errOut)
+	}
 }
 
 func TestALiveSessionKeepsItsName(t *testing.T) {

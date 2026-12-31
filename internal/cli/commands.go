@@ -33,7 +33,7 @@ func commands() []command {
 			summary: "Give this session a name",
 			details: `
 The name is a role such as marketing-bot. It stays with the session after a resume. A name that
-another session uses needs --take-over. Without an AI session the member is created, but nothing is
+another session uses needs --take-over. So does any name that has a session when you join without one. Without an AI session the member is created, but nothing is
 bound to it, so every later command needs --as NAME.`,
 			setup: join,
 		},
@@ -70,7 +70,8 @@ thread again.`,
 			summary: "Print one line for every new message until the client ends",
 			details: `
 It prints the unread messages first and then every new one. The body is never printed. It prints
-nothing until the session joins. A newer watcher of the same session replaces an older one.`,
+nothing until the session joins. A newer watcher of the same session replaces an older one. The owner's
+watcher also prints a line when a thread is paused.`,
 			caller: true, setup: watch,
 		},
 		{name: "export", usage: "export [THREAD...]", summary: "Print threads as Markdown", setup: export,
@@ -292,7 +293,7 @@ func (c *call) write(ctx context.Context, req store.SendRequest, w writeFlags, a
 	}
 	fmt.Fprintf(c.Stdout, "Sent m%d to %s in t%d %q.\n", res.ID, strings.Join(res.To, ", "), res.ThreadID, res.ThreadTitle)
 	if res.ThreadState == store.ThreadPaused {
-		fmt.Fprintf(c.Stdout, "Thread t%d is paused, because it got too many messages without the owner. The message is stored, but nobody is woken until the owner continues the thread or writes in it.\n", res.ThreadID)
+		fmt.Fprintf(c.Stdout, "Thread t%d is paused, because it got too many messages without the owner. The message is stored, but it wakes no agent until the owner continues the thread or writes in it.\n", res.ThreadID)
 	}
 
 	// The message is stored. A failure here must not look like a failure to send.
