@@ -40,8 +40,8 @@ const (
 )
 
 func wakeUp(fs *flag.FlagSet) runner {
-	bearer := fs.Bool("bearer", false, "for set: send the secret itself instead of a signature")
-	sign := fs.Bool("sign", false, "for set: sign the request again after --bearer")
+	bearer := fs.Bool("bearer", false, "for set: send the secret itself, the default for Grok Bot")
+	sign := fs.Bool("sign", false, "for set: sign the request with the secret, the default for other clients")
 	newURL := fs.Bool("new-url", false, "for set: ask for a URL although one is known")
 	yes := fs.Bool("yes", false, "for set: confirm the proposed command without a question")
 	now := fs.Bool("now", false, "for run: leave out what is due only later")
@@ -235,6 +235,9 @@ func located(method wake.Method) (wake.Method, error) {
 	return method, nil
 }
 
+// bearerClient is the client whose service refuses a signature. It wants the secret itself.
+const bearerClient = "grok-bot"
+
 func (c *call) setPing(ctx context.Context, owner store.Member, name string, proposed wake.Method, bearer, sign, newURL bool) error {
 	inTerminal := term.IsTerminal(c.Stdin.Fd())
 	var in []string
@@ -244,25 +247,30 @@ func (c *call) setPing(ctx context.Context, owner store.Member, name string, pro
 	// The owner rarely has the URL at hand, so the one in use stays unless there is another one.
 	method := wake.Method{Type: wake.Webhook, URL: proposed.URL}
 	current, err := c.store.PingMethod(ctx, owner, name)
-	if active := err == nil && current.Type == wake.Webhook; active && proposed.URL == "" && !newURL {
+	active := err == nil && current.Type == wake.Webhook
+	fresh := proposed.URL == "" && !newURL && len(in) < 2
+	switch {
+	case active && proposed.URL == "" && !newURL:
 		method = current
-	} else if active {
+	case active:
 		method.Bearer = current.Bearer
-	}
-	if bearer || sign {
-		method.Bearer = bearer
-	}
-	fresh := method.URL == "" && !newURL && len(in) < 2
-	if fresh && err != nil {
+	default:
 		list, err := c.store.PingInfos(ctx, owner)
 		if err != nil {
 			return err
 		}
 		for _, p := range list {
-			if p.Member == name && p.NeedsProposal() {
+			if p.Member != name {
+				continue
+			}
+			if fresh && p.NeedsProposal() {
 				return usagef("the command of %s belongs to the session that had the name before and the new one has proposed nothing yet.\nNothing was changed. %s", name, c.proposalHint(p))
 			}
+			method.Bearer = p.Client == bearerClient
 		}
+	}
+	if bearer || sign {
+		method.Bearer = bearer
 	}
 	if fresh && err == nil && current.Type == wake.Command {
 		return usagef("%s is woken by this command and proposed nothing new:\n  %s\nNothing was changed. This sets another command:\n  %s --command PROGRAM ...\nThis puts a wake URL in its place:\n  %[3]s --new-url", name, current.Target(), c.wakeCommand("set", name))
@@ -395,7 +403,7 @@ func (c *call) testPing(ctx context.Context, owner store.Member, name string) er
 		case res.Denied() && !method.Bearer:
 			hint = ". The service may not accept the signature. This sends the secret itself instead and keeps the URL: " + c.wakeCommand("set", name) + " --bearer"
 		case res.Denied():
-			hint = ". The secret may be wrong. This asks for it again and keeps the URL: " + c.wakeCommand("set", name)
+			hint = ". The secret is probably wrong. This asks for it again and keeps the URL: " + c.wakeCommand("set", name)
 		}
 		return fmt.Errorf("the ping for %s did not work: %s%s", name, res.Detail, hint)
 	}

@@ -116,8 +116,7 @@ func (p *guidePage) text(agent bool, commands []string) {
 	}
 	if !agent && strings.Contains(all, "agent-bridge wake ") {
 		// The agent has proposed something. On the page of Codex it is a command that does nothing here.
-		// A new kind of signature belongs to a ping that is confirmed already.
-		sets := strings.Contains(all, "wake set") && !strings.Contains(all, "--command") && !strings.Contains(all, "--bearer")
+		sets := strings.Contains(all, "wake set") && !strings.Contains(all, "--command")
 		if p.woken && sets {
 			p.ok("wake", "off", "marketing-bot", "--as", "owner")
 			p.woken = false
@@ -168,7 +167,7 @@ func (p *guidePage) run(agent bool, line string) {
 			args[2] += " --yes"
 		}
 		cmd := p.command(args[0], args[1:]...)
-		if words[1] == "wake" && words[2] == "set" && !strings.Contains(line, "--bearer") {
+		if words[1] == "wake" && words[2] == "set" {
 			cmd.Stdin = strings.NewReader(hookSecret)
 		}
 		if r, err := exec1(cmd); err != nil || r.code != 0 {

@@ -209,7 +209,11 @@ func TestABotProposesItsURL(t *testing.T) {
 	if code, _, errOut := s.run("wake", "set", "bot", "--as", "owner"); code != 2 || !strings.Contains(errOut, "probably the URL") || strings.Contains(errOut, "half") {
 		t.Errorf("exit code %d: %s", code, errOut)
 	}
+	// The service of Grok Bot refuses a signature. What the owner chose stays, also with a new secret.
 	run(shell, wakeSecret, "bot is pinged at https://127.0.0.1:1/…", "wake", "set", "bot", "--as", "owner")
+	run(shell, wakeSecret, "It carries the secret itself", "wake", "set", "bot", "--as", "owner")
+	run(shell, "", "It is signed with the secret", "wake", "set", "bot", "--sign", "--as", "owner")
+	run(shell, wakeSecret, "It is signed with the secret", "wake", "set", "bot", "--as", "owner")
 	run(inGrokBot, wakeURL, "already", "wake", "propose", "--as", "bot")
 	run(inGrokBot, "https://localhost/half", "keeps working until then", "wake", "propose", "--as", "bot")
 	run(shell, "", "active, a new one waits for your confirmation  https://127.0.0.1:1/…", "wake", "--as", "owner")
@@ -220,7 +224,7 @@ func TestABotProposesItsURL(t *testing.T) {
 	run(shell, "", "stopped, another session has the name", "wake", "--as", "owner")
 	run(shell, "", "The ping of bot is stopped", "who")
 	// The owner enters both by hand.
-	run(shell, "https://localhost/half\n"+wakeSecret, "bot is pinged at https://localhost/…", "wake", "set", "bot", "--as", "owner")
+	run(shell, "https://localhost/half\n"+wakeSecret, "It carries the secret itself", "wake", "set", "bot", "--as", "owner")
 
 	// Nobody has the name after a leave, so there is nothing to set.
 	run(inGrokBot, "", "bot has no session now", "leave", "--as", "bot")
