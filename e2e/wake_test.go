@@ -1,9 +1,6 @@
 package e2e
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -190,9 +187,10 @@ func TestGrokBotIsWokenAndAnswers(t *testing.T) {
 		t.Errorf("the sender reads:\n%s", out)
 	}
 	r := s.next()
-	if r.URL.Path != hookPath || r.Method != "POST" || r.Header.Get("Test-Body") != "{}" || !strings.HasPrefix(r.Header.Get("X-Hub-Signature-256"), "sha256=") {
+	if r.URL.Path != hookPath || r.Method != "POST" || r.Header.Get("Test-Body") != "{}" || r.Header.Get("Authorization") != "Bearer "+hookSecret || r.Header.Get("X-Hub-Signature-256") != "" {
 		t.Errorf("the request is %s %s %v", r.Method, r.URL.Path, r.Header)
 	}
+	r.Header.Del("Authorization")
 	if all := fmt.Sprint(r.Header); strings.Contains(all, "private") || strings.Contains(all, "writer") || strings.Contains(all, "marketing") || strings.Contains(all, "Launch") || strings.Contains(all, hookSecret) {
 		t.Errorf("the request tells too much: %s", all)
 	}
@@ -310,14 +308,13 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 	}
 	s.pings(1, startup)
 	s.runAll(0, strings.Fields(hint))
-	s.answer(500)
-	if r := s.run(1, bridge, "wake", "test", "receiver", "--as", "owner"); strings.Contains(r.errOut, "--bearer") {
+	if r := s.run(1, bridge, "wake", "test", "receiver", "--as", "owner"); strings.Contains(r.errOut, "--bearer") ||
+		!strings.Contains(r.errOut, "The secret is probably wrong. This asks for it again and keeps the URL: agent-bridge wake set receiver --as owner") {
 		t.Errorf("the owner reads %q", r.errOut)
 	}
 	if r := s.next(); r.Header.Get("Authorization") != "Bearer "+hookSecret || r.URL.Path != hookPath {
 		t.Errorf("after the change the request is %s %v", r.URL.Path, r.Header)
 	}
-	s.answer(401)
 
 	// The service does not answer. The process that sends the ping goes on after the sender ended.
 	s.answer(0)
@@ -489,19 +486,15 @@ func TestTwoGrokBotsHaveTheirOwnPings(t *testing.T) {
 	p.shows("news-bot is pinged at")
 	pipe("hidden-of-shop\n", "shop-bot is pinged at", bridge, "wake", "set", "shop-bot", "--as", "owner")
 
-	sign := func(r *http.Request, secret string) bool {
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write([]byte("{}"))
-		return r.Header.Get("X-Hub-Signature-256") == "sha256="+hex.EncodeToString(mac.Sum(nil))
-	}
+	has := func(r *http.Request, secret string) bool { return r.Header.Get("Authorization") == "Bearer "+secret }
 	out := s.ok("send", "--as", "writer", "--to", "news-bot,shop-bot", "--title", "Both", "x")
 	if !pinged(out, "news-bot") || !pinged(out, "shop-bot") {
 		t.Errorf("the sender reads:\n%s", out)
 	}
-	if r := gone.next(); r.URL.Path != hookPath+"/news-bot" || !sign(r, "hidden-of-news") {
+	if r := gone.next(); r.URL.Path != hookPath+"/news-bot" || !has(r, "hidden-of-news") {
 		t.Errorf("news-bot got %s %v", r.URL.Path, r.Header)
 	}
-	if r := s.next(); r.URL.Path != hookPath+"/shop-bot" || !sign(r, "hidden-of-shop") {
+	if r := s.next(); r.URL.Path != hookPath+"/shop-bot" || !has(r, "hidden-of-shop") {
 		t.Errorf("shop-bot got %s %v", r.URL.Path, r.Header)
 	}
 
@@ -529,7 +522,7 @@ func TestTwoGrokBotsHaveTheirOwnPings(t *testing.T) {
 	pipe(s.URL+hookPath+"/second\n", "waits for the owner", inGrokBot(bridge, "wake", "propose", "--as", "shop-bot")...)
 	pipe("hidden-of-second", "shop-bot is pinged at", bridge, "wake", "set", "shop-bot", "--as", "owner")
 	s.ok("send", "--as", "writer", "--to", "shop-bot", "--title", "Newer", "x")
-	if r := s.next(); r.URL.Path != hookPath+"/second" || !sign(r, "hidden-of-second") {
+	if r := s.next(); r.URL.Path != hookPath+"/second" || !has(r, "hidden-of-second") {
 		t.Errorf("the new session got %s %v", r.URL.Path, r.Header)
 	}
 }

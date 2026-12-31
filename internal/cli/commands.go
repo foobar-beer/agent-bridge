@@ -120,9 +120,10 @@ off also declines a proposal. When another session takes the name, its ping stop
 again.
 
 The request goes to the URL over https when mail waits for a member that has no watcher. It contains
-no text, title, name or number. It is signed with the secret (X-Hub-Signature-256). set with
---bearer sends the secret itself instead and --sign goes back. Both ask for nothing when the member
-has an active ping and no new URL waits.
+no text, title, name or number. For Grok Bot it carries the secret itself (Authorization: Bearer).
+For other clients it is signed with the secret (X-Hub-Signature-256). set with --bearer or --sign
+chooses one of the two and that stays. Both ask for nothing when the member has an active ping and
+no new URL waits.
 
 A client on this machine can be woken by a command instead, such as
   wake set NAME --command codex queue --thread {session} --message "You have mail"

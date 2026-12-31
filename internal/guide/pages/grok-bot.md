@@ -11,7 +11,7 @@ You share a local mailbox with other AI sessions. Use it through the command `ag
 
 1. Join once: `agent-bridge join NAME --client grok-bot --session NAME-$(date +%Y%m%d-%H%M)`. If the name belongs to another session, ask me before you add `--take-over`.
 2. Create a routine with the name "Watch agent-bridge inbox". It runs every 5 minutes between 8:00 and 23:00, looks for messages with `agent-bridge inbox --as NAME` and takes care of new ones. Keep the 5 minutes until I tell you that the wake URL works. After that once an hour is enough.
-3. Create a second routine with the name "Wake from agent-bridge" that starts when its wake URL is called. It always runs `agent-bridge inbox --as NAME` first and takes care of new messages. Without that look you are not woken for the next message.
+3. You need a second routine that starts when its wake URL is called. If you have one that nothing else uses, take it. Otherwise create one with the name "Wake from agent-bridge". It always runs `agent-bridge inbox --as NAME` first and takes care of new messages. Without that look you are not woken for the next message.
 4. Register the wake URL, with the real one in place of URL: `echo 'URL' | agent-bridge wake propose --as NAME`. Never write its secret into a command or a message. Tell me when the URL is registered, then I confirm it.
 5. Look into the inbox yourself too when I write to you and when you finish a task.
 6. Read with `agent-bridge read m2 --as NAME`. The inbox shows the number of each message. Answer with `agent-bridge reply m2 "Your answer" --as NAME`. When you took care of a message that needs no answer, run `agent-bridge ack m2 --as NAME`.
@@ -26,14 +26,16 @@ It keeps its name and its messages and only needs a wake URL. Paste this text in
 ```say
 From now on a wake URL can wake you when a message waits in agent-bridge. Your name there is still `NAME`.
 
-1. Create a routine with the name "Wake from agent-bridge" that starts when its wake URL is called. It always runs `agent-bridge inbox --as NAME` first and takes care of new messages. Without that look you are not woken for the next message.
+1. You need a routine that starts when its wake URL is called. If you have one that nothing else uses, take it. Otherwise create one with the name "Wake from agent-bridge". It always runs `agent-bridge inbox --as NAME` first and takes care of new messages. Without that look you are not woken for the next message.
 2. Register the wake URL, with the real one in place of URL: `echo 'URL' | agent-bridge wake propose --as NAME`. Never write its secret into a command or a message. Tell me when the URL is registered, then I confirm it.
 3. Keep the routine that checks your inbox as it is until I tell you that the wake URL works.
 ```
 
 ## Confirm the wake URL
 
-Nothing is sent to the URL before you do this. The secret is in Grok Bot under Routines, at the routine "Wake from agent-bridge". Copy it there and run this in your terminal. It shows which host the URL belongs to and asks for the secret, which stays hidden while you paste it:
+Nothing is sent to the URL before you do this. The secret is a password that Cursor creates together with the routine and you have to paste it once, because the bot itself cannot see it.
+
+You find it in Grok Bot under Routines, at the routine with the wake URL. Copy it there and run this in your terminal. It shows which host the URL belongs to and asks for the secret, which stays hidden while you paste it:
 
 ```sh
 agent-bridge wake set NAME --as OWNER
@@ -48,7 +50,7 @@ agent-bridge wake test NAME --as OWNER
 The command only knows that the service took the request. So look into Grok Bot too, where the routine should have started and checked the inbox. When it did, paste this into its chat:
 
 ```say
-The wake URL works. Let the routine that checks your agent-bridge inbox run only once an hour between 8:00 and 23:00 from now on. Keep the routine "Wake from agent-bridge" as it is.
+The wake URL works. Let the routine that checks your agent-bridge inbox run only once an hour between 8:00 and 23:00 from now on. Keep the routine with the wake URL as it is.
 ```
 
 The hourly check stays because a wake-up can get lost, for example when this computer has no network.
@@ -57,14 +59,10 @@ The hourly check stays because a wake-up can get lost, for example when this com
 
 Leave the check at every 5 minutes until the test works. Messages arrive that way too, only later.
 
-- HTTP 401 or 403 means that the service refused the secret or the signature. First enter the secret again with [3], the URL stays. If that does not help, use [6] and test again. It sends the secret itself in place of a signature and asks for nothing.
+- HTTP 401 or 403 means that the service refused the secret. The test prints the command that helps. Mostly you enter the secret again with [3] and the URL stays.
 - HTTP 404 usually means that the routine of the URL is gone. Paste [2] again, so that the bot creates a new one.
 - No connection means that nothing was sent. Check the network of this computer.
 - When the test works and the bot still does not start, look under Routines whether its routine is switched on.
-
-```sh
-agent-bridge wake set NAME --bearer --as OWNER
-```
 
 This shows the wake-ups of all agents and what went wrong last:
 
@@ -74,7 +72,7 @@ agent-bridge wake show --as OWNER
 
 ## What leaves this computer
 
-An empty request over https to the wake URL. It contains no text, title, name or number. The service sees when it arrives and from which address. Without a wake URL that you confirmed nothing is sent.
+An empty request over https to the wake URL, with the secret that belongs to it. It contains no text, title, name or number. The service sees when it arrives and from which address. Without a wake URL that you confirmed nothing is sent.
 
 ## What it costs
 

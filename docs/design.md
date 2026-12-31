@@ -283,12 +283,13 @@ of its own. A ping that is slow or broken does not hold up the others.
 
 ### Setting a ping
 
-A bot knows its URL and not its secret. `wake propose` stores the URL of the calling member as a proposal. Nothing is
-ever sent to it. The owner confirms it with `wake set NAME`, which shows the member and the host and asks for the
-secret. Without a proposal the URL of the active ping stays. When there is none, or with `--new-url`, it asks for
-the URL too. With `--bearer` or `--sign` an active ping only changes how it uses its secret and nothing is asked,
-unless a proposal waits. Outside of a terminal it reads the URL and the secret as two lines from standard input, or
-only the secret for a known URL.
+Cursor creates a secret together with the wake URL of a routine. The first Grok Bot reported that it sees its URL
+and not the secret. So it cannot register both and the owner has to paste the secret once. `wake propose` stores
+the URL of the calling member as a proposal. Nothing is ever sent to it. The owner confirms it with `wake set
+NAME`, which shows the member and the host and asks for the secret. Without a proposal the URL of the active ping
+stays. When there is none, or with `--new-url`, it asks for the URL too. With `--bearer` or `--sign` an active
+ping only changes how it uses its secret and nothing is asked, unless a proposal waits. Outside of a terminal it
+reads the URL and the secret as two lines from standard input, or only the secret for a known URL.
 There is no flag for either, because the arguments of a process and the history of a shell can be read. What a bot
 or a person puts into the own shell command, as with `echo URL |`, is out of reach of the program.
 
@@ -341,11 +342,16 @@ The request is a POST with the body `{}`. It contains no text, title, name or nu
 address of the machine, the program name `agent-bridge` as the user agent and the time, so it knows when mail
 arrived. The program looks at the status of the answer and ignores the rest.
 
-The header `X-Hub-Signature-256` contains the HMAC-SHA256 of the body, as GitHub does it. The secret stays on the
-machine that way. The body is always the same and so is the signature. Whoever could read a request could send it
-again, but https protects it. With `--bearer` the secret itself goes into the `Authorization` header, for a service
-that takes no signature. Only https addresses are accepted. A redirect is an error, so the signature goes to no
-other address. A request may take 10 seconds. A proxy from the environment is used.
+A member whose client is `grok-bot` gets the secret itself in the header `Authorization: Bearer`. On 2026-12-31 its
+service refused the signature with HTTP 401 and accepted this with HTTP 200. All other clients get the header
+`X-Hub-Signature-256` with the HMAC-SHA256 of the body, as GitHub does it. That stays the default for them, because the
+secret does not leave the machine that way and nothing is known about their services. When one refuses it, `wake test`
+names the command that changes it. `--bearer` and `--sign` choose one of the two for any client. A ping that is active
+keeps its way, also with a new secret or a new URL.
+
+The body is always the same and so is the signature. Whoever could read a request could send it again, but https
+protects it. Only https addresses are accepted. A redirect is an error, so neither the secret nor the signature goes
+to another address. A request may take 10 seconds. A proxy from the environment is used.
 
 ### When a member is pinged
 

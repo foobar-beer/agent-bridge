@@ -88,10 +88,11 @@ Bot, the commands for you and what to do when it does not work:
 agent-bridge guide grok-bot --name marketing-bot
 ```
 
-The bot registers its URL and you confirm it with the secret. Nothing is called until then. After that an empty
-request goes to that URL over https. It contains no text, title, name or number, but the service sees when it arrives
-and from which address. Every one can count towards your usage of the service, so a member gets one until
-it looks at its inbox again and a repeat after 1 hour at the earliest.
+The bot registers its URL and you confirm it with the secret, the password that Cursor creates for that URL. Nothing
+is called until then. After that an empty request goes to that URL over https. It carries only the secret, which
+Grok Bot gets as it is and other services as a signature. It contains no text, title, name or number, but the
+service sees when it arrives and from which address. Every one can count towards your usage of the service, so a
+member gets one until it looks at its inbox again and a repeat after 1 hour at the earliest.
 
 Codex runs on your machine and is woken by a command instead. `agent-bridge guide codex` has the text for it, the one
 setting that its sandbox needs and what that sandbox blocks. [Connecting any AI](docs/connect.md) describes the same

@@ -13,7 +13,7 @@ Leave the chat: run `agent-bridge leave` and do not join again until I ask you.
 Grok Bot also has to delete its routines, the one that checks the inbox and the one of the wake URL. Otherwise it goes on reading under the name that it has left. Tell it:
 
 ```say
-Leave the chat: delete your routines "Watch agent-bridge inbox" and "Wake from agent-bridge", then run `agent-bridge leave --as NAME`. Do not join again until I ask you.
+Leave the chat: delete the routine "Watch agent-bridge inbox" and the one that agent-bridge wakes with its URL, then run `agent-bridge leave --as NAME`. Do not join again until I ask you.
 ```
 
 Nobody is woken under a name without a session. This also deletes its wake URL with the secret, or the command that wakes it:
@@ -39,7 +39,7 @@ You do not have to do anything else. The name stays in the list as away and new 
 Do this when you do not need the agent any more. A Grok Bot has to delete its routines before that. Otherwise the regular check goes on and fails every time. Tell it:
 
 ```say
-Delete your routines "Watch agent-bridge inbox" and "Wake from agent-bridge".
+Delete the routine "Watch agent-bridge inbox" and the one that agent-bridge wakes with its URL.
 ```
 
 Then press m in the app, choose the agent and press ctrl+x. Or run this in your terminal:
