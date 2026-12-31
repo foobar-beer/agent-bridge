@@ -34,9 +34,12 @@ gh release create v1.2.3 --verify-tag --title v1.2.3 --generate-notes \
 `go run ./release` writes these files to `dist`:
 
 - `agent-bridge-v1.2.3-<system>-<processor>.tar.gz` for `darwin` and `linux` on `amd64` and `arm64`, each
-  with the program, `LICENSE` and `README.md`
+  with the program, `LICENSE`, `LICENSE-THIRD-PARTY.txt` and `README.md`
 - `checksums.txt` with their SHA-256 checksums
 - `agentbridge.rb`, the Homebrew formula with the same checksums
+
+`LICENSE-THIRD-PARTY.txt` has the licences of Go and of all modules that are part of the program for that platform.
+The build takes them from the module cache and stops when a module has none.
 
 For a tag with a suffix such as `v1.2.3-rc.1` add `--prerelease` to the last command. The installer takes a
 pre-release only when its version is given.
