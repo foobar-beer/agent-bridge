@@ -10,7 +10,7 @@ import (
 // Name is the program name as the user types it.
 const Name = "agent-bridge"
 
-// Version is set by release builds with -ldflags "-X .../internal/app.Version=1.2.3".
+// Version is the tag of a release, for example v1.2.3. The program in release/ sets it with -ldflags.
 var Version = ""
 
 // Env returns the full name of a program specific environment variable, for example
@@ -26,7 +26,8 @@ type Build struct {
 	Go      string `json:"go"`
 }
 
-// BuildInfo combines the release version with what the Go toolchain recorded.
+// BuildInfo combines the release version with what the Go toolchain recorded. A build without a
+// release version has the version that Go derives from the tag or the commit.
 func BuildInfo() Build {
 	b := Build{Version: Version}
 	info, ok := debug.ReadBuildInfo()
@@ -38,7 +39,7 @@ func BuildInfo() Build {
 			}
 		}
 		if b.Version == "" && info.Main.Version != "(devel)" {
-			b.Version = strings.TrimPrefix(info.Main.Version, "v")
+			b.Version = info.Main.Version
 		}
 	}
 	if b.Version == "" {
