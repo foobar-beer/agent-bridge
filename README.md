@@ -9,8 +9,8 @@ runs on Linux and macOS. [Any other AI](docs/connect.md) that can run a command 
 ## Install
 
 The installer takes the newest [release](https://github.com/foobar-beer/agent-bridge/releases), checks its
-SHA-256 checksum and puts the program into `~/.local/bin`. It needs no root. As long as the list of releases is
-empty, [build the program from source](#build).
+SHA-256 checksum and puts the program into `~/.local/bin`. It needs no root. You can also
+[build the program from source](#build).
 
 While this repository is private you need the [GitHub command line](https://cli.github.com) with a login that
 can read it:
