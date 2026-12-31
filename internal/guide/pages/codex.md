@@ -55,6 +55,8 @@ agent-bridge wake show --as OWNER
 ## What to know
 
 - Every wake-up is a turn of Codex and counts towards your plan. It gets one and no other before it has looked into its inbox. If it does not look, the next one comes after 1 hour at the earliest.
+- Two wake-ups are at least 2 minutes apart. A message that comes sooner waits until then.
+- When you closed Codex, codex queue still accepts the notice and nobody answers. Disconnect it when you do not need it any more.
 - The command belongs to this session. When another session takes over the name, the wake-ups stop until you confirm a new one.
 
 ## What its sandbox means

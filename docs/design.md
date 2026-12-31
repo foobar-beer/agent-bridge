@@ -402,8 +402,9 @@ macOS it is `osascript`, which cannot replace a notification or keep it on the s
 
 This is not covered:
 
-- A sender in a sandbox can see the address of the bus, but the connection is refused. The notification waits for the
-  next process outside. When no watcher runs, the app is closed and nobody else sends, that can be long.
+- A sender in a sandbox can see the address of the bus, but the connection is refused. In a PID namespace of its own
+  the program does not even try. The notification waits for the next process outside. When no watcher runs, the app
+  is closed and nobody else sends, that can be long.
 - Versions before this one show nothing and catch up on nothing.
 - The app counts as seen while its window has the focus, also when nobody sits there. A terminal that does not
   report the focus gives a notification too many. That is also so until the window gets the focus for the first time

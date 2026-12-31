@@ -78,7 +78,8 @@ printf '%s\n' "$*" >> "`+woken+`"
 		t.Errorf("the sender reads %q", out)
 	}
 	calls(1)
-	(&service{box: b}).earlier("writer", 15*time.Second)
 	b.watch(bridge, "watch", "--as", "sender")
+	start = time.Now()
 	calls(2)
+	t.Logf("woken %s after the watcher outside started", time.Since(start))
 }

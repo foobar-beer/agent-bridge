@@ -15,7 +15,7 @@ import (
 )
 
 // noticesName is the file that says what the owner was shown on the desktop. Like the files of the pings
-// it is only written while the write lock of the database is held, and it is no table for the same reason.
+// it is only written while the write lock of the database is held. It is no table for the same reason.
 const noticesName = "notify.json"
 
 const (
@@ -136,7 +136,7 @@ func pausedThreads(ctx context.Context, tx *sql.Tx, before int64) (map[int64]int
 	return pauses, err
 }
 
-// unseen returns the job that waits, without its notices, and the threads that it is about. A message
+// unseen returns the threads that need a notice with the job for them, still without the notices. A message
 // that a watcher of the owner announced or that the owner read needs no notice.
 func (s *Store) unseen(ctx context.Context, tx *sql.Tx, v noticeFile) (NoticeJob, []int64, error) {
 	job := NoticeJob{seen: v.Seen}

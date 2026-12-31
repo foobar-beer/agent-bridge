@@ -8,6 +8,7 @@ import (
 
 	"github.com/foobar-beer/agent-bridge/internal/app"
 	"github.com/foobar-beer/agent-bridge/internal/notify"
+	"github.com/foobar-beer/agent-bridge/internal/proc"
 	"github.com/foobar-beer/agent-bridge/internal/store"
 	"github.com/foobar-beer/agent-bridge/internal/text"
 )
@@ -69,6 +70,11 @@ func notifications(*flag.FlagSet) runner {
 
 // showNotices shows what waits for the owner on the desktop. What arrives meanwhile comes right after it.
 func (c *call) showNotices(ctx context.Context) error {
+	if proc.Sandboxed() {
+		// The desktop is out of reach there. A process that ends with the sandbox in the middle would
+		// keep the others from trying for a while.
+		return nil
+	}
 	by := rand.Text()
 	for {
 		job, err := c.store.ClaimNotices(ctx, by)
@@ -103,8 +109,9 @@ func (c *call) due(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A problem with the notifications does not stop the pings.
-	if waits, err := c.store.NoticesDue(ctx); err == nil && waits {
+	// A problem with the notifications does not stop the pings. A sandbox leaves them to the others, see
+	// showNotices.
+	if waits, err := c.store.NoticesDue(ctx); err == nil && waits && !proc.Sandboxed() {
 		names = append(names, c.config.Owner)
 	}
 	return names, nil
