@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -100,7 +101,9 @@ func (m *model) confirmRemoval(req store.RemoveRequest, res store.Removal, why s
 
 	gone := map[string]bool{}
 	var lines []string
+	var after time.Time
 	if why != "" {
+		after = m.opt.Now().Add(readFirst)
 		lines = append(lines, "Nothing was removed, because "+why+".")
 	}
 	lines = append(lines, "Remove from the mailbox?")
@@ -108,7 +111,7 @@ func (m *model) confirmRemoval(req store.RemoveRequest, res store.Removal, why s
 		gone[v.Name] = true
 		lines = append(lines, "  "+text.Leaving(v))
 	}
-	first := &question{lines: slices.Clone(lines), yes: m.removal(req)}
+	first := &question{lines: slices.Clone(lines), after: after, yes: m.removal(req)}
 	if n := len(res.Threads); n > 0 {
 		first.lines = append(first.lines, fmt.Sprintf("Conversations that stay readable: %d", n))
 		lines = append(lines, "Delete these conversations for everybody? This cannot be undone.")
@@ -116,7 +119,7 @@ func (m *model) confirmRemoval(req store.RemoveRequest, res store.Removal, why s
 			lines = append(lines, "  "+text.Conversation(t, gone))
 		}
 		req.WithThreads = true
-		first.more = &question{lines: lines, yes: m.removal(req)}
+		first.more = &question{lines: lines, after: after, yes: m.removal(req)}
 	}
 	if m.ask = first; withThreads {
 		m.ask = first.more

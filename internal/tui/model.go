@@ -99,7 +99,13 @@ type question struct {
 	top   int
 	yes   tea.Cmd
 	more  *question
+	// after is when y begins to count.
+	after time.Time
 }
+
+// readFirst is how long y does nothing after a question came back with something new in it. A quick
+// second press would confirm what nobody has read.
+const readFirst = time.Second
 
 func newModel(ctx context.Context, opt Options, drafts map[string]store.Draft) *model {
 	return &model{ctx: ctx, opt: opt, store: opt.Store, me: opt.Owner, cells: ansi.WcWidth, drafts: drafts,
@@ -371,6 +377,7 @@ func (m *model) answer(key string) tea.Cmd {
 	lines, room := m.question()
 	scroll := map[string]int{"up": -1, "k": -1, "down": 1, "j": 1, "pgup": -room, "pgdown": room}[key]
 	switch {
+	case key == "y" && m.opt.Now().Before(q.after):
 	case key == "y":
 		m.ask = nil
 		return m.start(q.yes)
@@ -471,11 +478,13 @@ func (m *model) askState(t store.ThreadStatus, done bool) tea.Cmd {
 // askDelete asks for a thread as it is shown. why explains a question that comes back.
 func (m *model) askDelete(t store.Thread, why string) {
 	var lines []string
+	var after time.Time
 	if why != "" {
+		after = m.opt.Now().Add(readFirst)
 		lines = append(lines, "Nothing was deleted, because "+why+".")
 	}
 	what := fmt.Sprintf("Delete t%d %q with %s for everybody? This cannot be undone.", t.ID, text.Clean(t.Title), text.Count(t.MessageCount, "message"))
-	m.ask = &question{lines: append(lines, what), yes: m.change(func() doneMsg {
+	m.ask = &question{lines: append(lines, what), after: after, yes: m.change(func() doneMsg {
 		now, deleted, err := m.store.DeleteShown(m.ctx, m.me, t)
 		if err != nil {
 			return doneMsg{err: err}

@@ -109,7 +109,8 @@ same holds for `thread delete`.
 The terminal app is stricter, because a person answers there for what is on the screen. The answer carries the
 members and the threads that were shown. When anything about them is different by then, nothing is changed. That
 can be a session that came back or went away, a new message or a new participant. The app says what it was and
-asks again with the new state.
+asks again with the new state. For the first second `y` does nothing there, so that a quick second press cannot
+confirm what nobody has read.
 
 ## Who is calling
 
