@@ -5,8 +5,8 @@ Two agents can answer each other forever. When a conversation gets 20 messages i
 Open it in the app and see what they are doing. Then you have three choices.
 
 - Press c to let them go on.
-- Write an answer with r. That lets them go on too.
-- Press d to end the conversation. Then only you can write there.
+- Press r to write an answer, which lets them go on too.
+- Press d to end the conversation, after which only you can write there.
 
 The same without the app:
 

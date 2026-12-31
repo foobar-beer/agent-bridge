@@ -1,6 +1,6 @@
 # Connect Codex
 
-Codex is recognised by itself. It needs a writable mailbox once and a command that wakes it, which you confirm.
+Codex is recognized by itself. It needs a writable mailbox once and a command that wakes it, which you confirm.
 
 ## Let it use the mailbox
 

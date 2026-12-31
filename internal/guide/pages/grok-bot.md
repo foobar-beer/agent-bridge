@@ -67,7 +67,7 @@ Leave the check at every 5 minutes until the test works. Messages arrive that wa
 
 - HTTP 401 or 403 means that the service refused the secret. The test prints the command that helps. Mostly you enter the secret again with [3] and the URL stays.
 - HTTP 404 usually means that the routine of the URL is gone. Paste [2] again, so that the bot creates a new one.
-- No connection means that nothing was sent. Check the network of this computer.
+- No connection means that nothing was sent, so check the network of this computer.
 - When the test works and the bot still does not start, look under Routines whether its routine is switched on.
 
 This shows the wake-ups of all agents and what went wrong last:

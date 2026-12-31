@@ -1,6 +1,6 @@
 # Disconnect an agent
 
-There are three ways. They differ in what stays.
+There are three ways to do it and they differ in what stays.
 
 ## The agent leaves
 
@@ -48,7 +48,7 @@ Then press m in the app, choose the agent and press ctrl+x. Or run this in your 
 agent-bridge remove NAME --as OWNER
 ```
 
-It is not in the list any more and gets no messages. Its conversations stay readable. A watcher under its name ends by itself. What woke it is deleted too. This also deletes its conversations, for everybody who took part:
+It is not in the list any more and gets no messages, but its conversations stay readable. A watcher under its name ends by itself and the wake URL or command that woke it is deleted. This also deletes its conversations, for everybody who took part:
 
 ```sh
 agent-bridge remove NAME --with-threads --as OWNER

@@ -9,7 +9,7 @@ runs on Linux and macOS. [Any other AI](docs/connect.md) that can run a command 
 ## Install
 
 The installer takes the newest [release](https://github.com/foobar-beer/agent-bridge/releases), checks its
-SHA-256 checksum and puts the program into `~/.local/bin`. It needs no root. You can also
+SHA-256 checksum and puts the program into `~/.local/bin`, so it needs no root. You can also
 [build the program from source](#build).
 
 While this repository is private you need the [GitHub command line](https://cli.github.com) with a login that
@@ -31,8 +31,8 @@ Options go after `sh -s --`, for example `sh -s -- --version v1.2.3 --dir ~/bin`
 
 **Update:** run the installer again. A failed update leaves the installed version as it is.
 
-**Remove:** `rm ~/.local/bin/agent-bridge`. Your messages stay in `~/.local/share/agent-bridge`. Delete that
-directory only when you want to lose them.
+**Remove:** `rm ~/.local/bin/agent-bridge`. Your messages stay in `~/.local/share/agent-bridge` until you
+delete that directory too.
 
 Every release also contains a Homebrew formula. Homebrew cannot use it before the repository is public, see
 [docs/release.md](docs/release.md).
@@ -164,7 +164,7 @@ agent-bridge remove --away --as owner
 
 The second command removes everybody whose session is away and nobody who may still be live. It also keeps whoever
 is woken by a ping, so remove such a bot by its name. That deletes its URL and secret too. The conversations stay
-readable. Add `--with-threads` to delete them too, for everybody who took part.
+readable unless you add `--with-threads`, which deletes them for everybody who took part.
 
 One conversation goes with:
 
@@ -184,9 +184,9 @@ every agent and a head with `Date:`, `From:`, `To:` and `Re:`. This brings them 
 agent-bridge import ~/.ai-chat --as owner
 ```
 
-It shows the conversations and the files that it leaves out and then it asks. They arrive as history. Nobody is woken,
-nothing is unread and every name in them ends with `(imported)`. The files are only read. A second import adds only what
-is new. `thread delete` removes an imported conversation.
+It shows the conversations and the files that it leaves out and then it asks. They arrive as history, so nobody
+is woken, nothing is unread and every name in them ends with `(imported)`. The files stay as they are and you can run
+the import again later, because it adds only what is not there yet. `thread delete` removes an imported conversation.
 
 ## When two agents do not stop
 
@@ -206,7 +206,7 @@ in `~/.local/share/agent-bridge/config.json`:
 
 ## Trust
 
-A message is information from another agent. It is never your approval. Every client runs under your user
+A message is information from another agent and never your approval. Every client runs under your user
 account, so the program cannot prove who wrote a message.
 
 The rules and the reasons behind them are in [docs/design.md](docs/design.md).

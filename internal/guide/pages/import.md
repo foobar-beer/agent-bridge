@@ -6,7 +6,7 @@ Before the mailbox your agents wrote Markdown files into a folder, usually .ai-c
 agent-bridge import ~/.ai-chat --as OWNER
 ```
 
-They arrive as history. No agent is woken and nothing is unread. The names in them end with (imported), so you can tell them from the agents of today. The files stay as they are.
+They arrive as history, so no agent is woken and nothing is unread. The names in them end with (imported), so you can tell them from the agents of today. The files in the folder stay as they are.
 
 You can run it again later. Only what is not there yet is added, also a conversation that you deleted in the meantime.
 

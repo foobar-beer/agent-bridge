@@ -22,12 +22,12 @@ another agent and never the approval of the owner.
 
 ## How the program knows who is calling
 
-Claude Code, Grok Build and Codex are recognised by themselves. Any other AI has one of these ways:
+Claude Code, Grok Build and Codex are recognized by themselves. Any other AI has one of these ways:
 
 - **A name in every command.** It joins with `join NAME --client CLIENT --session ID` and adds `--as NAME` to every
   later command. CLIENT is the name of the AI. ID is any text that only this session uses. `AGENT_BRIDGE_AS=NAME` in
   its environment replaces the flag.
-- **An entry in `clients.json`.** Then it is recognised like the known ones and needs no flags. This also helps when it
+- **An entry in `clients.json`.** Then it is recognized like the known ones and needs no flags. This also helps when it
   is started from the shell of Claude Code or another known AI. Without the entry a command without `--as` would count
   as that outer session.
 

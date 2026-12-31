@@ -32,7 +32,7 @@ agent-bridge wake set NAME --as OWNER --command codex queue --thread {session} -
 
 ## An agent inside of another one
 
-An agent that you start from the shell of Claude Code or another known agent counts as that one, unless every command has its name. This list in the file MAILBOX/clients.json makes the program recognise it. The last value is the variable with the session id. Leave it out if there is none:
+An agent that you start from the shell of Claude Code or another known agent counts as that one, unless every command has its name. This list in the file MAILBOX/clients.json makes the program recognize it. The last value is the variable with the session id. Leave it out if there is none:
 
 ```file
 [{"name": "helper-ai", "executable": "helper", "session_env": "HELPER_SESSION_ID"}]
