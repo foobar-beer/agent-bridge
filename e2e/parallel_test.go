@@ -48,7 +48,7 @@ func TestParallelSendersLoseAndDuplicateNothing(t *testing.T) {
 	b.member("receiver")
 	w := b.watch(bridge, "watch", "--as", "receiver")
 	shared := b.send("--as", "sender-0", "--to", "receiver", "--title", "Shared", "start")
-	w.expect(5*time.Second, shared.ID)
+	w.expect(startup, shared.ID)
 
 	parallel(func(n int) error {
 		for i := range each {
