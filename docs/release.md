@@ -1,18 +1,23 @@
 # Releasing
 
-A release is made on your own machine. Run the tests on Linux and on a Mac first:
-
-```
-go test -count=1 ./...
-```
-
-Then build the files from a clean and current `main`. `git status --short` must print nothing, because the build
-takes the files as they are in your directory:
+A release is made on your own machine from a clean and current `main`. `git status --short` must print nothing,
+because the build takes the files as they are in your directory:
 
 ```
 git switch main
 git pull
 git status --short
+```
+
+Run the tests on Linux and on a Mac, both on this commit:
+
+```
+go test -count=1 ./...
+```
+
+Then tag the commit and build the files:
+
+```
 git tag v1.2.3
 rm -rf dist
 go run ./release -tag v1.2.3
