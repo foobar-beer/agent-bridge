@@ -24,6 +24,16 @@ func tables(t *testing.T) map[string]Table {
 	return list
 }
 
+// wait gives a busy machine time and reports whether the condition came true.
+func wait(check func() bool) bool {
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if check() {
+			return true
+		}
+	}
+	return false
+}
+
 func TestLookup(t *testing.T) {
 	for name, table := range tables(t) {
 		cmd := exec.Command("sleep", "60")
@@ -31,22 +41,21 @@ func TestLookup(t *testing.T) {
 			t.Fatal(err)
 		}
 		pid := cmd.Process.Pid
-		// Until the child runs sleep it is a copy of the test.
-		var p Process
-		for range 100 {
-			var err error
-			if p, err = table.Lookup(pid); err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-			if p.Name == "sleep" {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+		// Until the child runs sleep it is a copy of the test. The kernel then changes the name before
+		// the arguments, so the arguments are what to wait for.
+		var chain []Process
+		wait(func() bool {
+			chain = table.Ancestry(pid)
+			return len(chain) > 0 && slices.Equal(chain[0].Args, []string{"sleep", "60"})
+		})
+		p, err := table.Lookup(pid)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
 		if p.PID != pid || p.PPID != os.Getpid() || p.Name != "sleep" || p.Start == "" {
 			t.Errorf("%s: %+v", name, p)
 		}
-		if chain := table.Ancestry(pid); len(chain) < 2 || chain[1].PID != os.Getpid() || !slices.Equal(chain[0].Args, []string{"sleep", "60"}) {
+		if len(chain) < 2 || chain[1].PID != os.Getpid() || !slices.Equal(chain[0].Args, []string{"sleep", "60"}) {
 			t.Errorf("%s: the ancestry is %+v", name, chain)
 		}
 		if !Alive(table, pid, p.Start) {
@@ -58,14 +67,7 @@ func TestLookup(t *testing.T) {
 
 		// Killed but not waited for, it is a zombie. A client in that state is gone.
 		cmd.Process.Kill()
-		gone := false
-		for range 100 {
-			if gone = !Alive(table, pid, p.Start); gone {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if !gone {
+		if !wait(func() bool { return !Alive(table, pid, p.Start) }) {
 			t.Errorf("%s: a zombie counts as alive", name)
 		}
 		cmd.Wait()
