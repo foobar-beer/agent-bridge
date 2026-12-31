@@ -26,7 +26,7 @@ type help struct {
 	asking *textinput.Model
 }
 
-func (m *model) topics() []guide.Topic { return guide.Topics(m.guide.agent, m.me.Name) }
+func (m *model) topics() []guide.Topic { return guide.Topics(m.guide.agent, m.me.Name, m.opt.Home) }
 
 func (m *model) helpKey(msg tea.KeyPressMsg) tea.Cmd {
 	h, key := &m.guide, msg.String()

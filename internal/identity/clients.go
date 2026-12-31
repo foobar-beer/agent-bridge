@@ -9,8 +9,8 @@ import (
 	"github.com/foobar-beer/agent-bridge/internal/proc"
 )
 
-// Client describes how to recognise one AI client. A client that is not in the list still works, it
-// passes --as or --client and --session.
+// Client describes how to recognise one AI client. The owner can add clients to the list. One that is on
+// no list still works, it passes --as or --client and --session.
 type Client struct {
 	// Name is the client name stored with a session.
 	Name string
@@ -35,8 +35,8 @@ var Known = []Client{
 
 // PublishesID reports whether the sessions of a client can be told apart by a variable. It is true
 // for a client that is not in the list, because nothing is known about it.
-func PublishesID(client string) bool {
-	for _, c := range Known {
+func (r Resolver) PublishesID(client string) bool {
+	for _, c := range r.clients() {
 		if c.Name == client {
 			return c.SessionEnv != ""
 		}
@@ -71,8 +71,8 @@ func (c Client) matches(p proc.Process) bool {
 	return false
 }
 
-func recognise(p proc.Process) (Client, bool) {
-	for _, c := range Known {
+func (r Resolver) recognise(p proc.Process) (Client, bool) {
+	for _, c := range r.clients() {
 		if c.matches(p) {
 			return c, true
 		}

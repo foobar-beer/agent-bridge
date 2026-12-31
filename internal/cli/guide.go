@@ -25,7 +25,7 @@ func guideCommand(fs *flag.FlagSet) runner {
 				return err
 			}
 		}
-		topics := guide.Topics(*name, c.ownerName())
+		topics := guide.Topics(*name, c.ownerName(), c.mailbox())
 		if len(args) > 1 {
 			return usagef("guide shows one topic at a time")
 		}
@@ -54,6 +54,15 @@ func (c *call) ownerName() string {
 		}
 	}
 	return config.Default().Owner
+}
+
+// mailbox is the data directory for the texts, also when there is none yet.
+func (c *call) mailbox() string {
+	home, err := config.Home(c.Getenv)
+	if err != nil {
+		return "~/.local/share/" + app.Name
+	}
+	return home
 }
 
 type topicObject struct {

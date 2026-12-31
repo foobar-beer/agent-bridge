@@ -96,7 +96,8 @@ func (s *service) set(name string) {
 // pinged says whether the sender heard that name gets a ping. On a busy machine the answer can take
 // longer than the sender waits for it.
 func pinged(out, name string) bool {
-	return strings.Contains(out, name+" was pinged (HTTP 200)") || strings.Contains(out, name+" is on its way")
+	return strings.Contains(out, name+" was pinged (HTTP 200)") || strings.Contains(out, name+" was pinged (the command worked)") ||
+		strings.Contains(out, name+" is on its way")
 }
 
 // next returns the next request.

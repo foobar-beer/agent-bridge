@@ -16,7 +16,7 @@ Grok Bot also has to delete its routines, the one that checks the inbox and the 
 Leave the chat: delete your routines "Watch agent-bridge inbox" and "Wake from agent-bridge", then run `agent-bridge leave --as NAME`. Do not join again until I ask you.
 ```
 
-Nobody is woken under a name without a session. This also deletes the wake URL and its secret from this computer:
+Nobody is woken under a name without a session. This also deletes its wake URL with the secret, or the command that wakes it:
 
 ```sh
 agent-bridge wake off NAME --as OWNER
@@ -48,7 +48,7 @@ Then press m in the app, choose the agent and press ctrl+x. Or run this in your 
 agent-bridge remove NAME --as OWNER
 ```
 
-It is not in the list any more and gets no messages. Its conversations stay readable. A watcher under its name ends by itself. Its wake URL and the secret are deleted too. This also deletes its conversations, for everybody who took part:
+It is not in the list any more and gets no messages. Its conversations stay readable. A watcher under its name ends by itself. What woke it is deleted too. This also deletes its conversations, for everybody who took part:
 
 ```sh
 agent-bridge remove NAME --with-threads --as OWNER

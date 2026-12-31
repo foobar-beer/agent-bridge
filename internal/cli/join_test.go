@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/foobar-beer/agent-bridge/internal/notify"
 	"github.com/foobar-beer/agent-bridge/internal/proc"
 )
 
@@ -64,6 +66,8 @@ type terminal struct {
 	input string
 	// started gets the arguments of every process that the program starts.
 	started *[]string
+	// notified gets the notifications of the desktop.
+	notified *[]notify.Notice
 }
 
 func (s terminal) run(args ...string) (code int, out, errOut string) {
@@ -95,6 +99,13 @@ func (s terminal) run(args ...string) (code int, out, errOut string) {
 			}
 			*s.started = append(*s.started, strings.Join(args, " "))
 			return make(chan error), nil
+		},
+		Notify: func(_ context.Context, n notify.Notice) (uint32, error) {
+			if s.notified == nil {
+				return 0, errors.New("this test has no desktop")
+			}
+			*s.notified = append(*s.notified, n)
+			return uint32(100 + len(*s.notified)), nil
 		},
 	})
 	return code, o.String(), e.String()

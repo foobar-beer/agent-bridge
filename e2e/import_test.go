@@ -134,3 +134,47 @@ func TestTheOwnerImportsAnOldChatFolder(t *testing.T) {
 		t.Errorf("after deleting there is:\n%s", out)
 	}
 }
+
+// Nothing holds back a notification or a wake-up here: the owner has no watcher and the app is closed, and
+// writer is a session without a watcher that a command wakes. The old messages went to both names.
+func TestAnImportNotifiesAndWakesNobody(t *testing.T) {
+	b := newBox(t)
+	b.member("writer", "editor")
+	dir := t.TempDir()
+	tool, woken := filepath.Join(dir, "queue-tool"), filepath.Join(dir, "woken")
+	must(os.WriteFile(tool, []byte("#!/bin/sh\necho x >> '"+woken+"'\n"), 0o700))
+	b.ok("wake", "set", "writer", "--as", "owner", "--yes", "--command", tool)
+	lines := func(path string) int {
+		raw, _ := os.ReadFile(path)
+		return strings.Count(string(raw), "\n")
+	}
+	notified := filepath.Join(filepath.Dir(b.home), "notifications")
+	happened := func(want int) {
+		t.Helper()
+		eventually(t, startup, fmt.Sprintf("%d notifications and wake-ups", want), func() bool { return lines(notified) >= want && lines(woken) >= want })
+	}
+	// From here on the mailbox knows what the owner was shown, so also old mail would count.
+	b.send("--as", "editor", "--to", "writer,owner", "--title", "Before", "x")
+	happened(1)
+	(&service{box: b}).settled("writer")
+	b.ok("read", "m1", "--as", "writer")
+
+	chat := filepath.Join(filepath.Dir(b.home), ".ai-chat")
+	b.oldChat(chat)
+	b.oldFile(chat, "tester/2026-01-30-both.md", "# To both\n\nDate: 2026-01-30\nFrom: tester\nTo: writer, owner\nStatus: open\n\nHello.\n", 4)
+	b.ok("import", chat, "--as", "owner", "--yes")
+	// This does at once what a watcher or the app would do about everything that waits.
+	b.ok("wake", "run")
+	if n, w := lines(notified), lines(woken); n != 1 || w != 1 {
+		raw, _ := os.ReadFile(notified)
+		t.Errorf("after the import there are %d notifications and %d wake-ups, want the 1 from before:\n%s", n, w, raw)
+	}
+
+	// New mail still does both.
+	b.send("--as", "editor", "--to", "writer,owner", "--title", "After", "x")
+	happened(2)
+	raw, _ := os.ReadFile(notified)
+	if s := string(raw); strings.Count(s, "\n") != 2 || !strings.Contains(s, `in "After"`) {
+		t.Errorf("the desktop got\n%s", s)
+	}
+}

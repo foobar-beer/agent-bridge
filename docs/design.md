@@ -17,10 +17,11 @@ The directory has mode 0700 and the database 0600. WAL mode with a busy timeout.
 and migrates forward. A database newer than the program is refused with a clear message. A running watcher
 checks that too.
 
-An existing directory that other users can read is tightened to 0700 when it holds nothing but
-`config.json`, the database, its SQLite side files, the drafts of the terminal app and the directory `wake`. With
-any other file in it the program refuses the directory, so a wrong path cannot lock up a shared one. A commit
-waits for the disk (`synchronous=FULL`), so a message that was reported as sent survives a power failure.
+An existing directory that other users can read is tightened to 0700 when it holds nothing but `config.json`,
+`clients.json`, `notify.json`, the database, its SQLite side files, the drafts of the terminal app and the
+directory `wake`. With any other file in it the program refuses the directory, so a wrong path cannot lock up a
+shared one. A commit waits for the disk (`synchronous=FULL`), so a message that was reported as sent survives a
+power failure.
 
 The directory has to be writable even for reading, because of WAL mode and because reading marks messages. The
 sandbox of an AI client may block that. Then the error names the directory to allow there.
@@ -151,7 +152,7 @@ the start of the day and the import says so.
 as the README of an agent. Hidden files are passed over.
 
 **History only.** An imported thread is done. Its messages went to imported names only and count as read since the import,
-so there is nothing that a watcher, a ping or the app could announce. It does not count for the
+so there is nothing that a watcher, a ping, a notification or the app could announce. It does not count for the
 [runaway protection](#runaway-protection). The owner can open such a thread by writing in it with a recipient. That
 member gets only what is written from then on.
 
@@ -183,7 +184,9 @@ to ignore it, because a sandbox can hide the client process.
 | `codex` | `codex` | `CODEX_THREAD_ID` |
 | `grok-bot` | `grok-bot` | none, it has to say who it is |
 
-Any other client works with the flags or the variable.
+Any other client works with the flags or the variable. The owner can also add it to `clients.json`, see
+[Connecting any AI](connect.md). It is a file of its own, because version 0.1.0 refuses a new key in `config.json`. The
+entries go before the table. A client of the list without a session id is still told apart from the session around it.
 
 `CODEX_THREAD_ID` was checked with codex-cli 0.180.0, which sets it in every shell command to the session id.
 
@@ -231,10 +234,10 @@ marked as you. With `--json` the reason is in `caller_error`, with the same `cod
 
 ## Commands
 
-`join`, `leave`, `remove`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue, delete),
-`watch`, `wake` (show, set, test, off, propose, run), `ui`, `guide`, `export` (Markdown), `import` and `version`. Every
-command that prints data has `--json`. Bodies come from an argument, a file or stdin. Messages are written as `m57`
-and threads as `t12`. The bare number works too.
+`join`, `leave`, `remove`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue,
+delete), `watch`, `wake` (show, set, test, off, propose, run), `notify` (show, on, off, test), `ui`, `guide`,
+`export` (Markdown), `import` and `version`. Every command that prints data has `--json`. Bodies come from an
+argument, a file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
 
 `inbox` lists messages without marking them, while `read` marks them as read. `thread show` and `export`
 print whole threads and mark nothing. `ack` includes having read the message. When one id in a command is
@@ -251,7 +254,7 @@ delete and changes nothing.
 | 5 | the name belongs to another session |
 | 6 | a rule of the mailbox forbids it |
 | 7 | the database belongs to a newer version of the program |
-| 8 | `config.json` is not valid |
+| 8 | `config.json` or `clients.json` is not valid |
 
 With `--json` an error is a JSON object on stderr with a stable `code`, also when the arguments are wrong.
 
@@ -272,8 +275,8 @@ the thread.
 ## Pings
 
 A client such as Grok Bot runs no watcher, so nothing wakes it when mail arrives. The owner can set a ping for such
-a member. It is an HTTPS request to a wake URL of the service behind it. Without that setting nothing ever leaves
-the machine.
+a member. It is an HTTPS request to a wake URL of the service behind it, or a command on this machine. Without a wake
+URL nothing ever leaves the machine.
 
 A wake URL belongs to one session of the client. So every member has a URL, a secret, a timing and a failure state
 of its own. A ping that is slow or broken does not hold up the others.
@@ -298,6 +301,24 @@ newer proposal arrives while the owner types the secret, the one that was shown 
 Only the owner can set, test, show and switch off a ping. `wake show` lists every member as `active`, `waiting for your
 confirmation`, `stopped` or `off`. `who` and the terminal app say when a proposal waits or a ping stopped. The command
 for it is printed only in a plain terminal, so no agent gets it served. `wake off` also declines a proposal.
+
+### A command instead of a URL
+
+`wake set NAME --command PROGRAM ...` starts a program in place of the request. Codex is woken that way with `codex
+queue`. All rules below are the same.
+
+- The command is a list of arguments and no shell reads it. `{session}` and `{name}` are filled in when it is set or
+  proposed, so what the owner sees is what runs later. Nothing is filled in at that time. No part of a message, its title
+  or its sender can get into it.
+- A member can propose a command. The owner sees all of it with the full path of the program and has to answer `y`,
+  or add `--yes` outside of a terminal. An argument with a line break or an invisible character is refused, so nothing in
+  it can hide. It has at most 1000 characters.
+- It runs in the home directory with the `PATH` that the owner had. Of the other variables it gets only those of the
+  user and the desktop, because the process that starts it can be a shell of another AI session. It may take 10 seconds.
+- Exit code 0 counts as woken. Any other one is an error. When the command fails inside a PID namespace of its own, that
+  counts as not sent, because the sandbox is the likely reason and another process may try.
+- Its output goes nowhere, except to the owner in `wake test`.
+- `wake show` prints the command, so it should contain no secret.
 
 ### When the session changes
 
@@ -339,10 +360,11 @@ Every ping can cost the owner usage. So these rules keep them few:
   left unread causes no ping later. A look while the request is still on its way counts too.
 - A member that does not look is pinged again after 1 hour, then after 2, 4 and so on up to 24 hours. That happens
   only while mail still waits.
-- Two pings are at least 2 minutes apart. A message that comes in between waits for the rest of that time. When the
-  member looks before, there is no ping.
+- Two requests to a URL are at least 2 minutes apart, because the service can cost money. Two commands on this machine
+  are 5 seconds apart, which joins the messages that arrive together. A message that comes in between waits for the
+  rest of that time. When the member looks before, there is no ping.
 - After an answer that is an error the next try comes after 1 minute, then after 2, 4 and so on up to 24 hours.
-  When nothing was sent, because there is no network, it may follow after 15 seconds.
+  When nothing was sent, because there is no network or a sandbox blocks it, another process may try after 2 seconds.
 - A request without an answer counts like a ping, because it may have woken the member.
 
 Messages that were there before the first ping was set cause none. A ping that is set again keeps those that waited
@@ -351,10 +373,11 @@ and forgets the failures. `wake test` sends one request in any case and changes 
 ### Who sends it
 
 There is no daemon. The process that stores a message starts `agent-bridge wake run` as a process of its own, which
-goes on when the sender ends. The sender waits at most 1 second to say what came of it. The message is stored
-before, so a ping never makes sending fail. `send`, `reply`, `thread continue` and the terminal app do this. The
-arguments of that process are always the same two words. When the owner sends in the app and quits at once, the app
-starts that process before it ends.
+goes on when the sender ends. The sender waits at most 1 second to say what came of it. In a sandbox with its own PID
+namespace that process ends with the sender, so it waits up to 5 seconds there. The message is stored before, so a
+ping never makes sending fail. `send`, `reply`, `thread continue` and the terminal app do this. The arguments of that
+process are always the same words. When the owner sends in the app and quits at once, the app starts that process
+before it ends.
 
 `wake run` takes over a ping in the write lock of the database, so two senders cannot send it twice. Several pings
 go out at the same time. It waits up to 2 minutes when a ping is due only then and checks again before it sends. When
@@ -363,13 +386,16 @@ it is stopped, others can take the ping over 30 seconds later.
 A ping can be missed, for example because the sender sits in a sandbox without a network or because its processes
 are killed when it ends. Then the next one sends it that notices: any later `send`, `reply` or `thread continue`,
 any running watcher and the open terminal app. The last two look every 2 seconds on Linux and every 10 seconds on
-macOS. A member that they cannot reach is tried less and less often, at most 10 minutes apart. The others are
-pinged as usual.
+macOS. They start `wake run --now`, which takes only what is due at that moment and then ends. So a ping that is
+planned for later never holds up a notification or the ping of another member. A member that they cannot reach is
+tried less and less often, at most 10 minutes apart. The others are pinged as usual.
 
 This is not covered:
 
 - When nobody sends anything, no watcher runs and the app is closed, a missed ping and a repetition stay out. So the
   member should still check its inbox on its own now and then. `wake run` can also be started by a timer.
+- The first version with pings knows no commands and no notifications. While its watcher or app still runs, it leaves
+  both alone and a newer program has to do them.
 - Programs of version 0.1.0 know no pings. Their messages cause one as soon as a newer program notices them. An
   `inbox` with such a program does not count as a look.
 - When a process is killed after it sent a ping and before it stored that, the member gets a second one.
@@ -389,11 +415,51 @@ the state of its ping. The file has mode 0600 and the directory 0700. When other
 is not used and the message names the `chmod` that helps. No output contains the secret or more of the URL than its
 host. They are files and no table, because a new schema version would end the running watchers of an older program.
 
+A proposed command is in `wake/NAME.proposal`. The first version with pings would drop it from the other file, because
+it writes back only what it knows. A confirmed command is in `NAME.json`. That version refuses to use such a file and
+never writes it.
+
 An agent runs under the same user account and could read or change the file. The rule that only the owner manages
 pings stops mistakes, see [Trust](#trust).
 
-A webhook is one type of wake-up. The package `internal/wake` hides what a type does, so another one, such as a local
-command, needs no change in the rules above.
+A webhook and a command are types of wake-ups. The package `internal/wake` hides what a type does, so another one needs
+no change in the rules above.
+
+## Notifications for the owner
+
+The owner is told on the desktop about every message to the owner and about every paused thread. This is on by
+default. `notify off` switches it off and `notify test` shows one.
+
+- The process that `send`, `reply` and `thread continue` start for the pings shows the notifications too. So nothing
+  has to run. Whoever catches up on missed pings does the same for missed notifications: every watcher and the
+  terminal app.
+- There is one per event and it describes its thread as it is at that moment. The next one of the same thread
+  replaces it. Several messages that arrive before one is shown become a single one.
+- `needs the owner` and a pause are urgent, which many desktops keep on the screen until they are closed. All others go
+  away by themselves.
+- The title is chosen by an agent. It stands in the summary, which a desktop shows as plain text. The body can be read as
+  markup, so it holds only the number of the thread, names and counts. The text of a message is in neither.
+- What the owner sees anyway gives no notification: while the terminal app has the focus or a watcher of the owner
+  runs. A message that is shown counts as notified, like one from a watcher.
+- Nothing settles the entry in the list but the rules under [Model](#model). A closed notification changes nothing.
+- One process shows all notifications that wait. It renews its claim before each of them, because a slow desktop can
+  take 5 seconds for one. Others take over 10 seconds after it was stopped.
+- `notify.json` holds the switch, the newest message and the pauses that were shown, the numbers of the last
+  notifications and the terminal app with the focus. It is a file for the same reason as the pings and is written under
+  the same lock. Messages that are older than a minute when it is created give no notification.
+
+On Linux the program is `notify-send`. Without `DBUS_SESSION_BUS_ADDRESS` the bus of the user in `/run/user` is tried. On
+macOS it is `osascript`, which cannot replace a notification or keep it on the screen.
+
+This is not covered:
+
+- A sender in a sandbox can see the address of the bus, but the connection is refused. In a PID namespace of its own
+  the program does not even try. The notification waits for the next process outside. When no watcher runs, the app
+  is closed and nobody else sends, that can be long.
+- Versions before this one show nothing and catch up on nothing.
+- The app counts as seen while its window has the focus, also when nobody sits there. A terminal that does not
+  report the focus gives a notification too many. That is also so until the window gets the focus for the first time
+  after the start.
 
 ## Terminal app
 

@@ -105,12 +105,12 @@ owner's watcher also prints a line when a thread is paused.`,
 		},
 		{
 			name:    "wake",
-			usage:   "wake [show] | wake set NAME [--new-url] [--bearer | --sign] | wake test NAME | wake off NAME | wake propose | wake run",
-			summary: "Ping a member without a watcher through a webhook",
+			usage:   "wake [show] | wake set NAME [--new-url] [--bearer | --sign] | wake set NAME --command PROGRAM ... | wake test NAME | wake off NAME | wake propose [--command PROGRAM ...] | wake run [--now]",
+			summary: "Wake a member without a watcher, by a webhook or a command",
 			details: `
 Only the owner can set, test, show and switch off a ping. It is off until then. A member can propose
-its own wake URL with propose, which reads it from standard input. Nothing is sent to it before the
-owner confirms it with set.
+its own wake URL with propose, which reads it from standard input, or a command. Neither is used
+before the owner confirms it with set.
 
 set asks for the URL and the secret without showing them. It takes the URL that the member proposed
 or that its ping has already, unless --new-url is given. Outside of a terminal it reads two lines
@@ -124,13 +124,30 @@ no text, title, name or number. It is signed with the secret (X-Hub-Signature-25
 --bearer sends the secret itself instead and --sign goes back. Both ask for nothing when the member
 has an active ping and no new URL waits.
 
+A client on this machine can be woken by a command instead, such as
+  wake set NAME --command codex queue --thread {session} --message "You have mail"
+Everything after --command belongs to it, so --as goes in front. No shell reads it. {session} and
+{name} become the session id and the name of the member. Nothing from a message goes into it. set
+shows a command that a member proposed and asks before it uses it, or takes --yes.
+
 Every ping can count towards your usage of the service, also the one of wake test. So a member gets
 one ping until it looks at its inbox again. When it does not look, the ping is repeated after 1
-hour, then after 2, 4 and so on up to 24 hours. Two pings are at least 2 minutes apart.
+hour, then after 2, 4 and so on up to 24 hours. Two requests to a URL are at least 2 minutes apart,
+two commands 5 seconds.
 
-run sends the pings that are due and needs no name. The program starts it by itself after a message.`,
+run sends the pings that are due and needs no name. The program starts it by itself after a message.
+It also waits up to 2 minutes for a ping that is due soon, unless --now is given.`,
 			caller: true, setup: wakeUp,
 		},
+		{name: "notify", usage: "notify [show | on | off | test]", summary: "Desktop notifications for the owner", caller: true, setup: notifications,
+			details: `
+The owner is notified on the desktop when a message arrives for the owner or a thread is paused.
+That needs no watcher and no open app. The notification names the sender and the title of the
+thread and never the text. A new one replaces the earlier one of the same thread. There is none
+while the app has the focus or a watcher of the owner runs.
+
+off switches them off for good and on again. test shows one now. On Linux they need notify-send of
+libnotify 0.8 or newer, on a Mac nothing.`},
 		{name: "ui", usage: "ui", summary: "Open the terminal app of the owner", setup: ui,
 			details: `
 The app shows every thread live. The owner reads and answers there, starts threads, joins them,
@@ -225,9 +242,9 @@ func join(fs *flag.FlagSet) runner {
 		}
 		switch {
 		case res.Ping == store.PingStopped:
-			fmt.Fprintf(c.Stdout, "The ping of %s is stopped, because it wakes the session that had the name before. For a ping of your own, propose your wake URL: echo URL | %s wake propose --as %[1]s\n", res.Name, app.Name)
-		case res.Ping == store.PingActive && !*takeOver && !identity.PublishesID(s.Client):
-			fmt.Fprintf(c.Stdout, "%s has a ping. It wakes the %s session that proposed it. If that was not you, repeat the join with --take-over, then the ping stops.\n", res.Name, s.Client)
+			fmt.Fprintf(c.Stdout, "The ping of %s is stopped, because it wakes the session that had the name before. For a ping of your own, propose how to wake you, see: %s help wake\n", res.Name, app.Name)
+		case res.Ping == store.PingActive && !*takeOver && !c.resolver().PublishesID(s.Client):
+			fmt.Fprintf(c.Stdout, "%s has a ping. It wakes the %s session that it was set for. If that was not you, repeat the join with --take-over, then the ping stops.\n", res.Name, s.Client)
 		}
 		if env := c.Getenv(app.Env("AS")); env != "" && env != res.Name && env != c.config.Owner {
 			fmt.Fprintf(c.Stdout, "Note: %s is set to %s and goes before the session.\n", app.Env("AS"), text.Clean(env))

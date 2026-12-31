@@ -25,8 +25,13 @@ const wakeDir = "wake"
 
 // The times between two pings of one member. Every ping can cost the owner money.
 const (
-	// pingGap is the shortest time between two pings.
+	// pingGap is the shortest time between two requests to a URL, which can be a paid service.
 	pingGap = 2 * time.Minute
+	// commandGap is the same for a command on this machine. It only joins messages that arrive together.
+	commandGap = 5 * time.Second
+	// PingAhead is how long the process of a sender waits for a ping that is due only later, because nobody
+	// may look again. It covers pingGap and the first try after an error.
+	PingAhead = 2 * time.Minute
 	// pingRepeat is the time until a member that does not look is pinged again. It doubles each time.
 	pingRepeat = time.Hour
 	// refusedRetry is the time after an answer that is an error. It doubles each time.
@@ -34,8 +39,9 @@ const (
 	// longestWait ends the doubling.
 	longestWait = 24 * time.Hour
 	// unreachableRetry is the time after an attempt that sent nothing. It is short, because the sender
-	// may sit in a sandbox without a network and the next one may not.
-	unreachableRetry = 15 * time.Second
+	// may sit in a sandbox and the next one may not. A process that fails again and again waits longer by
+	// itself.
+	unreachableRetry = 2 * time.Second
 	// pingLease is how long a process that took over a ping may be late with it. It has to be longer
 	// than wake.Timeout. After it others assume that the process was stopped.
 	pingLease = 30 * time.Second
@@ -51,12 +57,14 @@ type wakeFile struct {
 	// Stopped is set when a session took the name over that looks like the one before.
 	Stopped bool      `json:"stopped,omitempty"`
 	State   wakeState `json:"state"`
-	// Proposal is what the member wants. Nothing is ever sent to it.
+	// Proposal is what the member wants. It is never used before the owner confirmed it.
 	Proposal *proposal `json:"proposal,omitempty"`
 }
 
+// proposal is a URL or the arguments of a command.
 type proposal struct {
-	URL     string     `json:"url"`
+	URL     string     `json:"url,omitempty"`
+	Args    []string   `json:"args,omitempty"`
 	Session SessionKey `json:"session"`
 }
 
@@ -71,12 +79,26 @@ func (v wakeFile) status(session SessionKey) PingStatus {
 	return PingActive
 }
 
-// proposed returns the URL that waits for the owner. One of an earlier session is void.
-func (v wakeFile) proposed(session SessionKey) string {
-	if v.Proposal == nil || v.Proposal.Session != session || session == (SessionKey{}) {
-		return ""
+// proposed returns what waits for the owner. Its type is empty without a proposal. One of an earlier
+// session is void.
+func (v wakeFile) proposed(session SessionKey) wake.Method {
+	switch p := v.Proposal; {
+	case p == nil || p.Session != session, session == (SessionKey{}):
+		return wake.Method{}
+	case p.URL != "":
+		return wake.Method{Type: wake.Webhook, URL: p.URL}
+	case len(p.Args) > 0:
+		return wake.Method{Type: wake.Command, Args: p.Args}
 	}
-	return v.Proposal.URL
+	return wake.Method{}
+}
+
+// fill puts the values that belong to a member into a command.
+func fill(method wake.Method, name string, session SessionKey) wake.Method {
+	if method.Type != wake.Command {
+		return method
+	}
+	return method.Fill(map[string]string{"session": session.ID, "name": name})
 }
 
 // PingStatus says whether a member is pinged.
@@ -136,10 +158,13 @@ func doubled(d time.Duration, times int) int64 {
 }
 
 // next is the earliest time for a ping.
-func (s wakeState) next(now int64) int64 {
-	at := now
+func (v wakeFile) next(now int64) int64 {
+	s, at := v.State, now
 	if s.PingedAt != 0 {
 		wait := pingGap.Milliseconds()
+		if v.Method.Type == wake.Command {
+			wait = commandGap.Milliseconds()
+		}
 		if s.Ignored > 0 {
 			wait = doubled(pingRepeat, s.Ignored)
 		}
@@ -161,6 +186,12 @@ func (s wakeState) taken(by string, now int64) bool {
 }
 
 func (s *Store) wakePath(name string) string { return filepath.Join(s.dir, wakeDir, name+".json") }
+
+// proposalPath is where a proposed command is. The first program with pings knows no commands. While it
+// still runs it would drop one from the other file as soon as it records a ping there.
+func (s *Store) proposalPath(name string) string {
+	return filepath.Join(s.dir, wakeDir, name+".proposal")
+}
 
 // wakeNames lists the members with a file. Most mailboxes have none, so this has to be cheap.
 func (s *Store) wakeNames() ([]string, error) {
@@ -216,20 +247,48 @@ func (s *Store) loadWake(name string) (wakeFile, error) {
 			return v, fmt.Errorf("%s cannot be used: %w", path, err)
 		}
 	}
+	if v.Proposal == nil {
+		raw, err := os.ReadFile(s.proposalPath(name))
+		if errors.Is(err, fs.ErrNotExist) {
+			return v, nil
+		}
+		if err == nil {
+			err = json.Unmarshal(raw, &v.Proposal)
+		}
+		if err != nil {
+			return v, fmt.Errorf("%s cannot be read, remove it: %w", s.proposalPath(name), err)
+		}
+	}
 	return v, nil
 }
 
 func (s *Store) saveWake(name string, v wakeFile) error {
-	raw, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(filepath.Join(s.dir, wakeDir), 0o700); err != nil {
 		return explain(s.dir, err)
 	}
+	if v.Proposal != nil && v.Proposal.URL == "" {
+		if err := s.replaceFile(s.proposalPath(name), v.Proposal); err != nil {
+			return err
+		}
+		v.Proposal = nil
+		return s.replaceFile(s.wakePath(name), v)
+	}
+	if err := s.replaceFile(s.wakePath(name), v); err != nil {
+		return err
+	}
+	if err := os.Remove(s.proposalPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return explain(s.dir, err)
+	}
+	return nil
+}
+
+func (s *Store) replaceFile(path string, content any) error {
+	raw, err := json.MarshalIndent(content, "", "  ")
+	if err != nil {
+		return err
+	}
 	// A rename replaces the file in one step, so an interrupted write never loses the secret. A
 	// leftover of one is removed first, because an existing file would keep its mode.
-	path := s.wakePath(name)
 	os.Remove(path + ".new")
 	f, err := os.OpenFile(path+".new", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -244,7 +303,7 @@ func (s *Store) saveWake(name string, v wakeFile) error {
 
 // dropWake removes everything about the ping of a member.
 func (s *Store) dropWake(name string) error {
-	for _, path := range []string{s.wakePath(name) + ".new", s.wakePath(name)} {
+	for _, path := range []string{s.wakePath(name) + ".new", s.wakePath(name), s.proposalPath(name) + ".new", s.proposalPath(name)} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return explain(s.dir, err)
 		}
@@ -297,14 +356,20 @@ func sessionToWake(ctx context.Context, q querier, m Member, now time.Time) (Ses
 	return session, err
 }
 
-// ProposePing stores the URL that wakes the calling member, until the owner confirms it with SetPing.
-// It never touches a ping that is set. The result is false when the URL is in use already.
-func (s *Store) ProposePing(ctx context.Context, m Member, address string) (stored bool, status PingStatus, err error) {
-	if err := wake.CheckURL(address); err != nil {
-		return false, "", fail(KindInvalid, "%v", err)
+// ProposePing stores the URL or the command that wakes the calling member, until the owner confirms it
+// with SetPing. It never touches a ping that is set. It returns the proposal as the owner will see it.
+// stored is false when it is in use already.
+func (s *Store) ProposePing(ctx context.Context, m Member, method wake.Method) (proposed wake.Method, stored bool, status PingStatus, err error) {
+	if method.Type == wake.Command {
+		err = wake.CheckArgs(method.Args)
+	} else {
+		err = wake.CheckURL(method.URL)
+	}
+	if err != nil {
+		return method, false, "", fail(KindInvalid, "%v", err)
 	}
 	if m.Owner {
-		return false, "", fail(KindRefused, "an agent proposes its own wake URL, the owner uses: %s wake set NAME", app.Name)
+		return method, false, "", fail(KindRefused, "an agent proposes how to wake it, the owner uses: %s wake set NAME", app.Name)
 	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		session, err := sessionToWake(ctx, tx, m, s.opt.Now())
@@ -315,18 +380,19 @@ func (s *Store) ProposePing(ctx context.Context, m Member, address string) (stor
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+		proposed = fill(method, m.Name, session)
 		status = v.status(session)
-		if stored = status != PingActive || v.Method.URL != address; !stored {
+		if stored = status != PingActive || !proposed.Same(v.Method); !stored {
 			return nil
 		}
-		v.Proposal = &proposal{address, session}
+		v.Proposal = &proposal{proposed.URL, proposed.Args, session}
 		return s.saveWake(m.Name, v)
 	})
-	return stored, status, err
+	return proposed, stored, status, err
 }
 
-// ProposedPing returns the URL that a member proposed, or nothing.
-func (s *Store) ProposedPing(ctx context.Context, by Member, name string) (address string, err error) {
+// ProposedPing returns what a member proposed. Its type is empty without a proposal.
+func (s *Store) ProposedPing(ctx context.Context, by Member, name string) (method wake.Method, err error) {
 	err = s.read(ctx, func(tx *sql.Tx) error {
 		m, err := pingTarget(ctx, tx, by, name, s.opt.Now())
 		if err != nil {
@@ -340,20 +406,22 @@ func (s *Store) ProposedPing(ctx context.Context, by Member, name string) (addre
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		address = v.proposed(session)
+		if method = v.proposed(session); err == nil && method.Type == "" && v.Proposal != nil && v.Proposal.Session == session {
+			return fail(KindInvalid, "the proposal of %s is empty. Ask it to propose again how to wake it, or decline that with: %s wake off %[1]s --as %[3]s", name, app.Name, by.Name)
+		}
 		return err
 	})
-	return address, err
+	return method, err
 }
 
 // SetPing gives a member a ping or replaces the one it has. Messages that are there already do not
 // cause one, unless they waited for the ping that is replaced. seen is the proposal that the owner knew
-// of. It is settled by that, a newer one stays.
-func (s *Store) SetPing(ctx context.Context, by Member, name string, method wake.Method, seen string) error {
+// of. It is settled by that, a newer one stays. It returns the method with the values of the member.
+func (s *Store) SetPing(ctx context.Context, by Member, name string, method, seen wake.Method) (wake.Method, error) {
 	if err := method.Check(); err != nil {
-		return fail(KindInvalid, "%v", err)
+		return method, fail(KindInvalid, "%v", err)
 	}
-	return s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, func(tx *sql.Tx) error {
 		m, err := pingTarget(ctx, tx, by, name, s.opt.Now())
 		if err != nil {
 			return err
@@ -372,12 +440,14 @@ func (s *Store) SetPing(ctx context.Context, by Member, name string, method wake
 		if v.Session, err = sessionToWake(ctx, tx, m, s.opt.Now()); err != nil {
 			return err
 		}
-		if v.proposed(v.Session) == seen || v.proposed(v.Session) == method.URL {
+		method = fill(method, name, v.Session)
+		if p := v.proposed(v.Session); p.Same(seen) || p.Same(method) {
 			v.Proposal = nil
 		}
 		v.Method, v.Stopped = method, false
 		return s.saveWake(name, v)
 	})
+	return method, err
 }
 
 // takenOver stops the ping of a name whose new session cannot be told from the one before. That is so
@@ -410,7 +480,7 @@ func (s *Store) pingToLose(name string, session SessionKey) (status PingStatus, 
 	case err != nil:
 		return PingStopped, false
 	}
-	return v.status(session), v.proposed(session) != ""
+	return v.status(session), v.proposed(session).Type != ""
 }
 
 // DropPing switches a ping off and deletes its secret and a proposal. It returns false when there was
@@ -447,9 +517,9 @@ func (s *Store) PingMethod(ctx context.Context, by Member, name string) (wake.Me
 			if session == (SessionKey{}) {
 				return fail(KindRefused, "the ping of %s is stopped, because no session has the name now. It works again when the same session joins, another one needs a ping of its own", name)
 			}
-			return fail(KindRefused, "the ping of %s is stopped, because another session has the name now. Set it again with the URL of that session", name)
-		case status == PingOff && v.proposed(session) != "":
-			return fail(KindRefused, "%s proposed a wake URL that you have not confirmed yet, use: %s wake set %[1]s --as %[3]s", name, app.Name, by.Name)
+			return fail(KindRefused, "the ping of %s is stopped, because another session has the name now. Set it again for that session", name)
+		case status == PingOff && v.proposed(session).Type != "":
+			return fail(KindRefused, "%s proposed how to wake it and you have not confirmed that yet, use: %s wake set %[1]s --as %[3]s", name, app.Name, by.Name)
 		case status == PingOff:
 			return fail(KindNotFound, "%s has no ping", name)
 		}
@@ -529,9 +599,9 @@ type duePing struct {
 	at   int64
 }
 
-// duePings lists the pings that by could send within pingGap, the first one first. It also returns the
-// ones that by took over before and that are not needed any more.
-func (s *Store) duePings(ctx context.Context, tx *sql.Tx, names []string, by string, presence func(Process) (Presence, error)) (due, stale []duePing, err error) {
+// duePings lists the pings that by could send now or within ahead, the first one first. It also returns
+// the ones that by took over before and that are not needed any more.
+func (s *Store) duePings(ctx context.Context, tx *sql.Tx, names []string, by string, ahead time.Duration, presence func(Process) (Presence, error)) (due, stale []duePing, err error) {
 	now := s.now()
 	for _, name := range names {
 		v, waits, err := s.waiting(ctx, tx, name, presence)
@@ -542,9 +612,9 @@ func (s *Store) duePings(ctx context.Context, tx *sql.Tx, names []string, by str
 			// One file that cannot be used does not stop the pings of the others.
 			continue
 		}
-		p := duePing{name, v, v.State.next(now)}
+		p := duePing{name, v, v.next(now)}
 		switch {
-		case waits && !v.State.taken(by, now) && p.at <= now+pingGap.Milliseconds():
+		case waits && !v.State.taken(by, now) && p.at <= now+ahead.Milliseconds():
 			due = append(due, p)
 		case by != "" && v.State.By == by:
 			stale = append(stale, p)
@@ -555,15 +625,15 @@ func (s *Store) duePings(ctx context.Context, tx *sql.Tx, names []string, by str
 }
 
 // PingsDue lists the members for which a process should be started that pings them. It is cheap
-// without any ping.
-func (s *Store) PingsDue(ctx context.Context) ([]string, error) {
+// without any ping. ahead is 0 or PingAhead.
+func (s *Store) PingsDue(ctx context.Context, ahead time.Duration) ([]string, error) {
 	names, err := s.wakeNames()
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
 	var due []duePing
 	err = s.checked(ctx, s.read, func(tx *sql.Tx, presence func(Process) (Presence, error)) (err error) {
-		due, _, err = s.duePings(ctx, tx, names, "", presence)
+		due, _, err = s.duePings(ctx, tx, names, "", ahead, presence)
 		return err
 	})
 	names = nil
@@ -582,10 +652,10 @@ type PingJob struct {
 	Wait time.Duration
 }
 
-// ClaimPing takes over the next ping that is due now or soon. by names the process. While it has a ping
+// ClaimPing takes over the next ping that is due now or within ahead. by names the process. While it has a ping
 // nobody else gets the same one. It passes over the members in except. The result is nil when there is
 // nothing to do.
-func (s *Store) ClaimPing(ctx context.Context, by string, except ...string) (*PingJob, error) {
+func (s *Store) ClaimPing(ctx context.Context, by string, ahead time.Duration, except ...string) (*PingJob, error) {
 	names, err := s.wakeNames()
 	names = slices.DeleteFunc(names, func(name string) bool { return slices.Contains(except, name) })
 	if err != nil || len(names) == 0 {
@@ -594,7 +664,7 @@ func (s *Store) ClaimPing(ctx context.Context, by string, except ...string) (*Pi
 	var job *PingJob
 	err = s.checked(ctx, s.write, func(tx *sql.Tx, presence func(Process) (Presence, error)) error {
 		job = nil
-		due, stale, err := s.duePings(ctx, tx, names, by, presence)
+		due, stale, err := s.duePings(ctx, tx, names, by, ahead, presence)
 		if err != nil {
 			return err
 		}
@@ -684,7 +754,7 @@ func (s *Store) Pings(ctx context.Context, members []string, since time.Time) ([
 			case err != nil:
 				list = append(list, Ping{Member: name, State: PingFailed, Detail: err.Error()})
 			default:
-				if p, ok := v.State.report(waits, since.UnixMilli(), s.now()); ok {
+				if p, ok := v.report(waits, since.UnixMilli(), s.now()); ok {
 					p.Member = name
 					list = append(list, p)
 				}
@@ -695,12 +765,13 @@ func (s *Store) Pings(ctx context.Context, members []string, since time.Time) ([
 	return list, err
 }
 
-func (s wakeState) report(waits bool, since, now int64) (Ping, bool) {
+func (v wakeFile) report(waits bool, since, now int64) (Ping, bool) {
+	s := v.State
 	ping := func(state PingState, at int64, detail string) (Ping, bool) {
 		t := toTime(at)
 		return Ping{State: state, At: &t, Detail: detail}, true
 	}
-	next := s.next(now)
+	next := v.next(now)
 	switch {
 	case s.PingedAt >= since && s.Outcome == wake.Accepted:
 		return ping(Pinged, s.PingedAt, s.Detail)
@@ -723,17 +794,19 @@ func (s wakeState) report(waits bool, since, now int64) (Ping, bool) {
 }
 
 // PingInfo is the ping of a member as the owner sees it. It contains no secret and only the host of
-// the URL.
+// a URL. A command is there as a whole.
 type PingInfo struct {
 	Member string     `json:"member"`
 	Status PingStatus `json:"status"`
 	// Client is the client of the session that has the name. It is empty without one.
 	Client string `json:"client,omitempty"`
-	// Proposed is the host of a URL that waits for the owner, also while another one is active.
-	Proposed string    `json:"proposed,omitempty"`
-	Type     wake.Type `json:"type,omitempty"`
-	Target   string    `json:"target,omitempty"`
-	// Auth is hmac or bearer.
+	// Proposed is the host of a URL or the command that waits for the owner, also while another one is
+	// active.
+	Proposed     string    `json:"proposed,omitempty"`
+	ProposedType wake.Type `json:"proposed_type,omitempty"`
+	Type         wake.Type `json:"type,omitempty"`
+	Target       string    `json:"target,omitempty"`
+	// Auth is hmac or bearer. A command has none.
 	Auth string `json:"auth,omitempty"`
 	// PingedAt is the last ping that was sent, FailedAt a failure after it.
 	PingedAt *time.Time `json:"pinged_at"`
@@ -743,6 +816,12 @@ type PingInfo struct {
 	Ignored int `json:"pings_since_last_look"`
 	// Error says why the ping cannot be used.
 	Error string `json:"error,omitempty"`
+}
+
+// NeedsProposal says that the command of a member woke the session before and that the new session has not
+// proposed one yet. The owner cannot just confirm it again, because it names the old session.
+func (p PingInfo) NeedsProposal() bool {
+	return p.Status == PingStopped && p.Type == wake.Command && p.Client != "" && p.Proposed == ""
 }
 
 // PingInfos lists every member with its ping for the owner.
@@ -768,11 +847,14 @@ func (s *Store) PingInfos(ctx context.Context, by Member) ([]PingInfo, error) {
 				continue
 			}
 			info := PingInfo{Member: r.name, Status: v.status(r.session), Client: r.session.Client}
-			if address := v.proposed(r.session); address != "" {
-				info.Proposed = wake.Method{Type: wake.Webhook, URL: address}.Target()
+			if p := v.proposed(r.session); p.Type != "" {
+				info.Proposed, info.ProposedType = p.Target(), p.Type
 			}
 			if info.Status != PingOff {
-				info.Type, info.Target, info.Auth = v.Method.Type, v.Method.Target(), "hmac"
+				info.Type, info.Target = v.Method.Type, v.Method.Target()
+				if v.Method.Type == wake.Webhook {
+					info.Auth = "hmac"
+				}
 				if v.Method.Bearer {
 					info.Auth = "bearer"
 				}

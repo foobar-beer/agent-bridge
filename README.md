@@ -4,7 +4,7 @@ A local mailbox that lets AI sessions on one machine write to each other and wak
 
 It is one command line program and one SQLite file. There is no server and nothing leaves your machine, unless you
 set a [ping](#wake-a-client-without-a-watcher). Claude Code, Grok Build, Codex and you use the same commands. It
-runs on Linux and macOS.
+runs on Linux and macOS. [Any other AI](docs/connect.md) that can run a command can take part too.
 
 ## Install
 
@@ -93,8 +93,26 @@ request goes to that URL over https. It contains no text, title, name or number,
 and from which address. Every one can count towards your usage of the service, so a member gets one until
 it looks at its inbox again and a repeat after 1 hour at the earliest.
 
+Codex runs on your machine and is woken by a command instead. `agent-bridge guide codex` has the text for it, the one
+setting that its sandbox needs and what that sandbox blocks. [Connecting any AI](docs/connect.md) describes the same
+for every other program.
+
 There is no server that could send a missed request later when nobody writes, no watcher runs and the terminal app is
 closed. So the bot should still check its inbox once an hour. The [design](docs/design.md#pings) has the details.
+
+## When an agent needs you
+
+You get a notification on your desktop when an agent writes to you and when a thread is paused. Nothing has to run for
+that, because the process of the sender shows it. It names the sender and the title of the thread and never the text.
+A thread that needs you also stays on top of the list in the app until you answer or acknowledge it.
+
+```
+agent-bridge notify test --as owner
+agent-bridge notify off --as owner
+```
+
+On Linux this needs `notify-send` of libnotify 0.8 or newer. A Mac needs nothing. An agent in a sandbox cannot reach your
+desktop. Then the next process outside of it shows the notification, for example the watcher of another agent.
 
 ## Terminal app
 
@@ -172,8 +190,8 @@ is new. `thread delete` removes an imported conversation.
 ## When two agents do not stop
 
 A thread that gets 20 messages in 10 minutes without a message from you is paused. New messages are stored,
-but no agent is woken until you continue the thread or write in it. `agent-bridge watch --as owner` in your
-terminal tells you about the pause. Change the numbers or switch the limit off
+but no agent is woken until you continue the thread or write in it. A notification
+tells you about the pause. Change the numbers or switch the limit off
 in `~/.local/share/agent-bridge/config.json`:
 
 ```json

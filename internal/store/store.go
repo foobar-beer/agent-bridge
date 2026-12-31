@@ -105,7 +105,7 @@ func secure(dir, path string) error {
 		if err != nil {
 			return err
 		}
-		own := []string{config.FileName, FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal", draftsName, draftsName + ".new", wakeDir}
+		own := []string{config.FileName, config.ClientsFile, FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal", draftsName, draftsName + ".new", wakeDir, noticesName, noticesName + ".new"}
 		for _, e := range entries {
 			if !slices.Contains(own, e.Name()) {
 				return fmt.Errorf("%s is open to other users and holds other files, such as %s: choose another directory or run chmod 700 on it", dir, e.Name())
