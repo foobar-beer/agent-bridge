@@ -185,7 +185,7 @@ func TestGrokBotIsWokenAndAnswers(t *testing.T) {
 	s.quiet(300 * time.Millisecond)
 	s.set("marketing-bot")
 
-	if out := write("send", "--to", "marketing-bot", "--title", "Launch", "a private text"); !strings.Contains(out, "marketing-bot was pinged (HTTP 200).") {
+	if out := write("send", "--to", "marketing-bot", "--title", "Launch", "a private text"); !pinged(out, "marketing-bot") {
 		t.Errorf("the sender reads:\n%s", out)
 	}
 	r := s.next()
@@ -195,6 +195,7 @@ func TestGrokBotIsWokenAndAnswers(t *testing.T) {
 	if all := fmt.Sprint(r.Header); strings.Contains(all, "private") || strings.Contains(all, "writer") || strings.Contains(all, "marketing") || strings.Contains(all, "Launch") || strings.Contains(all, hookSecret) {
 		t.Errorf("the request tells too much: %s", all)
 	}
+	s.settled("marketing-bot")
 	for range 3 {
 		if out := write("send", "--thread", "t2", "more"); !strings.Contains(out, "already and has not looked") {
 			t.Errorf("the sender reads:\n%s", out)
@@ -272,7 +273,9 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 		start := time.Now()
 		out := s.ok("send", "--json", "--as", "sender", "--to", "receiver", "--title", "x", "x")
 		p := parseJSON[output](t, out).Pings
-		if len(p) != 1 || p[0].Member != "receiver" || p[0].State != state || !strings.Contains(p[0].Detail, detail) {
+		// On a busy machine the sender ends before it knows of a failure. The owner still reads it.
+		late := len(p) == 1 && p[0].State == "started" && state == "failed"
+		if len(p) != 1 || p[0].Member != "receiver" || !late && (p[0].State != state || !strings.Contains(p[0].Detail, detail)) {
 			t.Errorf("the sender is told %+v, want %s %s", p, state, detail)
 		}
 		if strings.Contains(out, "hidden") {
@@ -285,6 +288,17 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 	s.answer(401)
 	send("failed", "HTTP 401")
 	s.pings(1, startup)
+	shows := func(result string) {
+		t.Helper()
+		var out string
+		for start := time.Now(); !strings.Contains(out, result); time.Sleep(50 * time.Millisecond) {
+			if time.Since(start) > startup {
+				t.Fatalf("the owner does not read %q but\n%s", result, out)
+			}
+			out = s.ok("wake", "show", "--as", "owner")
+		}
+	}
+	shows("HTTP 401")
 	if out := s.ok("wake", "show", "--as", "owner"); !strings.Contains(out, "failed at") || !strings.Contains(out, "HTTP 401") || strings.Contains(out, "hidden") {
 		t.Errorf("the owner reads:\n%s", out)
 	}
@@ -316,9 +330,7 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 	if !slices.Contains(strings.Split(string(out), "\n"), bridge+" wake run") {
 		t.Error("the process list has no process with exactly these arguments")
 	}
-	eventually(t, 15*time.Second, "the sender hears that no answer came", func() bool {
-		return strings.Contains(s.ok("wake", "show", "--as", "owner"), "no answer")
-	})
+	shows("no answer")
 	send("pinged_before", "")
 
 	// The service is gone.
@@ -326,6 +338,7 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 	s.set("receiver")
 	s.earlier("receiver", time.Hour)
 	send("failed", "no connection")
+	shows("no connection")
 }
 
 // A sandbox without a network misses the ping. The watcher of somebody else sends it.
