@@ -15,8 +15,8 @@ Run the tests on Linux on this commit:
 go test -count=1 ./...
 ```
 
-Nothing is tested on a Mac while this repository is private. From the first public release on the same tests also
-run on a Mac before every release.
+Nothing is tested on a Mac while this repository is private. From the first public release on, the same tests
+also run on a Mac before every release.
 
 Then tag the commit and build the files:
 
