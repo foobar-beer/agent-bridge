@@ -14,6 +14,7 @@ import (
 
 	"github.com/foobar-beer/agent-bridge/internal/config"
 	"github.com/foobar-beer/agent-bridge/internal/store"
+	"github.com/foobar-beer/agent-bridge/internal/wake"
 )
 
 // screen is the app on a real mailbox. The agents write through a second connection, as they do in
@@ -28,6 +29,8 @@ type screen struct {
 	// held keeps commands instead of running them while hold is set.
 	hold bool
 	held []tea.Cmd
+	// pinged holds the members of every request for pings.
+	pinged []string
 }
 
 func newScreen(t *testing.T) *screen {
@@ -67,7 +70,14 @@ func (s *screen) start() *screen {
 	s.check(err)
 	drafts, err := db.Drafts()
 	s.check(err)
-	s.model = newModel(s.Context(), Options{Store: db, Owner: owner, Now: func() time.Time { return s.now }, MembersEvery: time.Second}, drafts)
+	s.model = newModel(s.Context(), Options{Store: db, Owner: owner, Now: func() time.Time { return s.now }, MembersEvery: time.Second,
+		Ping: func(ctx context.Context, members []string, since time.Time) []store.Ping {
+			s.pinged = append(s.pinged, strings.Join(members, " "))
+			list, err := db.Pings(ctx, members, since)
+			s.check(err)
+			return list
+		},
+		CatchUp: func(context.Context) {}}, drafts)
 	s.model.tick = func() tea.Cmd { return nil }
 	s.quit = false
 	s.do(s.model.Init())
@@ -109,6 +119,18 @@ func (s *screen) send(msg tea.Msg) {
 	s.Helper()
 	_, cmd := s.model.Update(msg)
 	s.do(cmd)
+}
+
+// step runs what is held and holds what follows from it.
+func (s *screen) step() {
+	s.Helper()
+	held := s.held
+	s.held = nil
+	for _, cmd := range held {
+		if msg := cmd(); msg != nil {
+			s.send(msg)
+		}
+	}
 }
 
 func (s *screen) release() {
@@ -520,6 +542,54 @@ func TestAReplyCanStartBeforeTheThreadIsLoaded(t *testing.T) {
 	s.write("done")
 	s.release()
 	s.shows("Answer m1 from alpha", "done")
+}
+
+func TestTheAppPingsAlsoWhenTheOwnerQuits(t *testing.T) {
+	s := newScreen(t)
+	s.post("alpha", store.SendRequest{To: []string{"beta"}, Title: "Talk", Body: "x"})
+	method := wake.Method{Type: wake.Webhook, URL: "https://example.com/hook", Secret: "secret"}
+	s.start()
+	s.check(s.agents.SetPing(t.Context(), s.me, "beta", method, ""))
+	beta, err := s.agents.MemberByName(t.Context(), "beta")
+	s.check(err)
+	_, _, err = s.agents.ProposePing(t.Context(), beta, "https://example.com/new")
+	s.check(err)
+	s.do(s.loadMembers())
+	s.shows("A ping waits for you, m shows it")
+	s.press("m")
+	s.shows("ping", "beta proposed a wake URL", "agent-bridge wake set beta --as owner")
+	s.press("ctrl+a")
+	s.shows("Away, but kept because a ping still wakes them: beta.")
+	s.press("down", "ctrl+x")
+	s.shows("Remove from the mailbox?", "beta, away, 1 unread message, its ping is deleted")
+	s.press("n")
+	s.press("esc", "enter", "r")
+	s.write("text")
+	s.press("ctrl+s")
+	s.shows("Sent m2. No watcher, so not woken: alpha A ping for beta is on its way")
+
+	// The app ends while the ping after a message is on its way.
+	s.press("r")
+	s.write("more")
+	s.hold = true
+	s.press("ctrl+s")
+	s.step()
+	s.press("esc", "q")
+	s.shows("Finishing")
+	s.release()
+	s.same("the app ended after a message", s.quit, true)
+	s.same("requests for pings", s.pinged, []string{"alpha beta", "alpha beta"})
+
+	s.start()
+	s.pinged = nil
+	// Continuing a thread wakes too, also when the app ends right after it.
+	s.press("d", "y")
+	s.hold = true
+	s.press("c", "y", "q")
+	s.shows("Finishing")
+	s.release()
+	s.same("the app ended", s.quit, true)
+	s.same("requests for pings", s.pinged, []string{"alpha beta owner"})
 }
 
 func TestUnsentTextIsKept(t *testing.T) {
@@ -940,7 +1010,7 @@ func TestTheAnswerCountsOnlyForWhatWasShown(t *testing.T) {
 		s.press("m", "ctrl+a")
 		process(s, "beta", 5)
 		s.press("y")
-		s.shows("Nothing was removed, because beta came back or was removed")
+		s.shows("Nothing was removed, because beta came back, got a ping or was removed")
 		s.same("a question without members", s.ask == nil, true)
 		s.same("beta is still there", s.member("beta").Name, "beta")
 	})
@@ -1020,13 +1090,15 @@ func TestTheHelp(t *testing.T) {
 
 	// A page scrolls. A digit copies the text with that number as it is, without the line breaks of the
 	// screen.
-	s.press("g", "down", "down", "enter")
-	s.shows("Connect Grok Bot", "more lines below", "Paste this text", "[1] You share", "1 to 4 copy a text")
+	s.press("g", "down", "down", "down", "enter")
+	s.shows("Connect another agent")
 	s.press("9")
 	s.same("copied without such a text", copied, "")
+	s.press("esc", "up", "enter")
+	s.shows("Connect Grok Bot", "more lines below", "Paste this text", "[1] You share", "1 to 9 copy a text")
 	s.press("1")
 	s.shows("Copied. Not there? agent-bridge guide grok-bot --text 1")
-	s.same("copied", strings.Contains(copied, "`agent-bridge join NAME --client grok-bot --session NAME`. If the name belongs to another session, ask me"), true)
+	s.same("copied", strings.Contains(copied, "`agent-bridge join NAME --client grok-bot --session NAME-$(date +%Y%m%d-%H%M)`. If the name belongs to another session, ask me"), true)
 	s.press("G")
 	s.shows("If it does not work, install the program.")
 	s.hides("more lines below")

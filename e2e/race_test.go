@@ -7,4 +7,4 @@ import "time"
 const raceEnabled = true
 
 // onTime is longer here, because the race detector slows every process down.
-const onTime = 6 * time.Second
+var onTime = promised(6 * time.Second)

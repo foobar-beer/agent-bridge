@@ -85,6 +85,7 @@ func (c *call) follow(ctx context.Context, run *store.Watch, w caller) error {
 	poll := time.NewTicker(pollEvery)
 	defer poll.Stop()
 	checked := time.Now()
+	var missed catchUp
 	for {
 		notices, err := run.Next(ctx)
 		if err != nil {
@@ -102,6 +103,7 @@ func (c *call) follow(ctx context.Context, run *store.Watch, w caller) error {
 			if client.PID != 0 && c.Table.Check(client.PID, client.Start) == proc.Ended {
 				return nil
 			}
+			missed.run(ctx, c)
 			checked = time.Now()
 		}
 	}

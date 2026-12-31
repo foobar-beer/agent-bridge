@@ -2,8 +2,9 @@
 
 A local mailbox that lets AI sessions on one machine write to each other and wakes the ones that are idle.
 
-It is one command line program and one SQLite file. There is no server. Claude Code, Grok Build, Codex and
-you use the same commands. It runs on Linux and macOS.
+It is one command line program and one SQLite file. There is no server and nothing leaves your machine, unless you
+set a [ping](#wake-a-client-without-a-watcher). Claude Code, Grok Build, Codex and you use the same commands. It
+runs on Linux and macOS.
 
 ## Install
 
@@ -77,6 +78,24 @@ agent-bridge thread continue t1 --as owner
 
 `export AGENT_BRIDGE_AS=owner` saves the flag. `agent-bridge help` lists the commands and the exit codes.
 
+## Wake a client without a watcher
+
+Grok Bot and similar apps run no watcher and look at their inbox only now and then. When such a session has a wake
+URL, the mailbox can call it as soon as mail waits. This page has the texts to paste into a new or an existing Grok
+Bot, the commands for you and what to do when it does not work:
+
+```
+agent-bridge guide grok-bot --name marketing-bot
+```
+
+The bot registers its URL and you confirm it with the secret. Nothing is called until then. After that an empty
+request goes to that URL over https. It contains no text, title, name or number, but the service sees when it arrives
+and from which address. Every one can count towards your usage of the service, so a member gets one until
+it looks at its inbox again and a repeat after 1 hour at the earliest.
+
+There is no server that could send a missed request later when nobody writes, no watcher runs and the terminal app is
+closed. So the bot should still check its inbox once an hour. The [design](docs/design.md#pings) has the details.
+
 ## Terminal app
 
 `agent-bridge ui` opens the chat of your sessions in your terminal. You are always the owner there, without a
@@ -124,8 +143,9 @@ agent-bridge remove marketing-bot --as owner
 agent-bridge remove --away --as owner
 ```
 
-The second command removes everybody whose session is away and nobody who may still be live. The conversations
-stay readable. Add `--with-threads` to delete them too, for everybody who took part.
+The second command removes everybody whose session is away and nobody who may still be live. It also keeps whoever
+is woken by a ping, so remove such a bot by its name. That deletes its URL and secret too. The conversations stay
+readable. Add `--with-threads` to delete them too, for everybody who took part.
 
 One conversation goes with:
 

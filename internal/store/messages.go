@@ -204,7 +204,12 @@ type InboxItem struct {
 // included: a pause stops the waking, it hides nothing.
 func (s *Store) Inbox(ctx context.Context, m Member, all bool) ([]InboxItem, error) {
 	var list []InboxItem
+	var last int64
+	var held []int64
 	err := s.read(ctx, func(tx *sql.Tx) (err error) {
+		if last, held, err = lookedAt(ctx, tx, m.ID); err != nil {
+			return err
+		}
 		list, err = collect(ctx, tx, func(r *sql.Rows) (InboxItem, error) {
 			var (
 				v                        InboxItem
@@ -222,6 +227,13 @@ func (s *Store) Inbox(ctx context.Context, m Member, all bool) ([]InboxItem, err
 			WHERE d.member_id = ? AND (? OR d.read_at IS NULL) ORDER BY m.id`, m.ID, all)
 		return err
 	})
+	if err == nil {
+		// The next message may cause a ping again. The list matters more than a failure here.
+		_ = s.updateWake(ctx, m.Name, func(v *wakeState) {
+			v.Looked, v.Held = max(v.Looked, last), held
+			v.react()
+		})
+	}
 	return list, err
 }
 
@@ -247,13 +259,16 @@ func (s *Store) Read(ctx context.Context, m Member, ids []int64) ([]Message, err
 		}
 		return nil
 	})
+	if err == nil {
+		s.reacted(ctx, m)
+	}
 	return list, err
 }
 
 // Ack records that m took care of the messages, which includes having read them. When one of them
 // was not sent to m, nothing is recorded.
 func (s *Store) Ack(ctx context.Context, m Member, ids []int64) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, func(tx *sql.Tx) error {
 		for _, id := range ids {
 			res, err := tx.ExecContext(ctx, `UPDATE deliveries SET read_at = coalesce(read_at, ?1), acked_at = coalesce(acked_at, ?1)
 				WHERE message_id = ?2 AND member_id = ?3`, s.now(), id, m.ID)
@@ -275,6 +290,16 @@ func (s *Store) Ack(ctx context.Context, m Member, ids []int64) error {
 		}
 		return nil
 	})
+	if err == nil {
+		s.reacted(ctx, m)
+	}
+	return err
+}
+
+// reacted records that a member read or acknowledged mail. Unlike the inbox this does not show that it
+// knows about the other messages.
+func (s *Store) reacted(ctx context.Context, m Member) {
+	_ = s.updateWake(ctx, m.Name, (*wakeState).react)
 }
 
 // messages loads messages with their deliveries. where is a condition on the message m.

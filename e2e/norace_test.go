@@ -7,4 +7,4 @@ import "time"
 const raceEnabled = false
 
 // onTime is the promise of the design for new mail.
-const onTime = 2 * time.Second
+var onTime = promised(2 * time.Second)

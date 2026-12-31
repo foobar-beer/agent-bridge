@@ -64,11 +64,15 @@ func TestTheNameGoesIntoTheTexts(t *testing.T) {
 	}
 }
 
-// The routine that a Grok Bot creates has to be the one that it deletes later.
-func TestTheRoutineOfGrokBotHasOneName(t *testing.T) {
+// The routines that a Grok Bot creates have to be the ones that it deletes later. It checks its inbox
+// every 5 minutes until the owner says that the wake URL works.
+func TestTheRoutinesOfGrokBotHaveOneName(t *testing.T) {
 	for id, want := range map[string][]string{
-		"grok-bot":   {`Create a routine with the name "Watch agent-bridge inbox"`},
-		"disconnect": {"delete your routine \"Watch agent-bridge inbox\", then run `agent-bridge leave", `Delete your routine "Watch agent-bridge inbox".`},
+		"grok-bot": {`Create a routine with the name "Watch agent-bridge inbox"`, `Create a second routine with the name "Wake from agent-bridge"`,
+			`Create a routine with the name "Wake from agent-bridge"`, `at the routine "Wake from agent-bridge"`, `Keep the routine "Wake from agent-bridge"`,
+			"Keep the 5 minutes until I tell you that the wake URL works.", "The wake URL works. Let the routine that checks"},
+		"disconnect": {"delete your routines \"Watch agent-bridge inbox\" and \"Wake from agent-bridge\", then run `agent-bridge leave",
+			`Delete your routines "Watch agent-bridge inbox" and "Wake from agent-bridge".`},
 	} {
 		for _, w := range want {
 			if !strings.Contains(page(id), w) {
@@ -87,6 +91,21 @@ func TestTheInstallCommandIsTheOneOfTheReadme(t *testing.T) {
 	for _, topic := range Topics("", "jane") {
 		if topic.ID == "update" && !strings.Contains(string(readme), "\n"+topic.Copies()[0].Text+"\n") {
 			t.Errorf("README.md does not have: %s", topic.Copies()[0].Text)
+		}
+	}
+}
+
+// The page of Grok Bot names some of its texts by their number.
+func TestTheNumbersOnThePageOfGrokBot(t *testing.T) {
+	copies := Topics("", "jane")[2].Copies()
+	for number, want := range map[int]string{2: "echo 'URL' | agent-bridge wake propose", 3: "wake set NAME --as jane", 6: "wake set NAME --bearer --as jane"} {
+		if !strings.Contains(copies[number-1].Text, want) {
+			t.Errorf("text %d is not the one with %q: %s", number, want, copies[number-1].Text)
+		}
+	}
+	for _, w := range []string{"again with [3]", "use [6]", "Paste [2] again"} {
+		if !strings.Contains(page("grok-bot"), w) {
+			t.Errorf("the page does not say %q any more", w)
 		}
 	}
 }

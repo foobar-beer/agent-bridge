@@ -43,13 +43,15 @@ type Env struct {
 	PID    int
 	Parent int
 	Now    func() time.Time
+	// Start runs this program again as a process that goes on by itself.
+	Start func(home string, args ...string) (<-chan error, error)
 }
 
 // System is the real environment.
 func System() Env {
 	return Env{
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv,
-		Table: proc.System(), PID: os.Getpid(), Parent: os.Getppid(), Now: time.Now,
+		Table: proc.System(), PID: os.Getpid(), Parent: os.Getppid(), Now: time.Now, Start: startAgain,
 	}
 }
 

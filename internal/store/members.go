@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -48,7 +49,11 @@ type MemberStatus struct {
 	LastSeen *time.Time `json:"last_seen,omitempty"`
 	// Watcher is Live, Unknown or NoSession.
 	Watcher Presence `json:"watcher"`
-	Unread  int      `json:"unread"`
+	// Ping says whether the member is pinged when it has no watcher.
+	Ping PingStatus `json:"ping"`
+	// PingProposed says that the member proposed a wake URL and waits for the owner.
+	PingProposed bool `json:"ping_proposed"`
+	Unread       int  `json:"unread"`
 }
 
 // JoinRequest binds a session to a name. Session is nil for a caller that has no session id and
@@ -68,7 +73,9 @@ type JoinResult struct {
 	// Replaced is the presence of the session that lost the name.
 	Replaced Presence `json:"replaced,omitempty"`
 	Bound    bool     `json:"bound"`
-	Unread   int      `json:"unread"`
+	// Ping is stopped when the name had a ping that wakes the session before.
+	Ping   PingStatus `json:"ping"`
+	Unread int        `json:"unread"`
 }
 
 type binding struct {
@@ -157,6 +164,16 @@ func (s *Store) Join(ctx context.Context, req JoinRequest) (JoinResult, error) {
 				return err
 			}
 		}
+		session, err := sessionOf(ctx, tx, m.ID)
+		if err != nil {
+			return err
+		}
+		if req.TakeOver && holder.key == session {
+			if err := s.takenOver(req.Name); err != nil {
+				return err
+			}
+		}
+		res.Ping = s.pingFor(req.Name, session)
 		return tx.QueryRowContext(ctx, "SELECT count(*) FROM deliveries WHERE member_id = ? AND read_at IS NULL", m.ID).Scan(&res.Unread)
 	})
 	return res, err
@@ -284,6 +301,11 @@ func (s *Store) Members(ctx context.Context) ([]MemberStatus, error) {
 		return nil, err
 	}
 
+	pings, err := s.wakeNames()
+	if err != nil {
+		return nil, err
+	}
+
 	// The process checks run after the transaction, because they can be slow.
 	list := make([]MemberStatus, 0, len(rows))
 	for _, r := range rows {
@@ -295,6 +317,13 @@ func (s *Store) Members(ctx context.Context) ([]MemberStatus, error) {
 		for _, w := range r.watchers {
 			if p := s.presence(w); p == Live || p == Unknown && r.status.Watcher != Live {
 				r.status.Watcher = p
+			}
+		}
+		r.status.Ping = PingOff
+		if slices.Contains(pings, r.status.Name) {
+			if v, err := s.loadWake(r.status.Name); err == nil {
+				session := SessionKey{r.status.Client, r.status.Session}
+				r.status.Ping, r.status.PingProposed = v.status(session), v.proposed(session) != ""
 			}
 		}
 		list = append(list, r.status)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/foobar-beer/agent-bridge/internal/store"
@@ -31,9 +32,53 @@ func Presence(p store.Presence) string {
 	return string(p)
 }
 
-// Watcher says whether a member has a watcher.
-func Watcher(p store.Presence) string {
-	return map[store.Presence]string{store.Live: "yes", store.Unknown: "maybe", store.NoSession: "no"}[p]
+// Watcher says whether a member has a watcher or is pinged instead.
+func Watcher(m store.MemberStatus) string {
+	if m.Ping == store.PingActive && m.Watcher == store.NoSession {
+		return "ping"
+	}
+	return map[store.Presence]string{store.Live: "yes", store.Unknown: "maybe", store.NoSession: "no"}[m.Watcher]
+}
+
+// PingNotice says what the owner should know about the ping of a member, or nothing. todo is true when
+// the owner can set it now.
+func PingNotice(m store.MemberStatus) (notice string, todo bool) {
+	switch {
+	case m.PingProposed:
+		return m.Name + " proposed a wake URL. It is not used before the owner confirms it.", true
+	case m.Ping == store.PingStopped && m.Presence == store.NoSession:
+		return "The ping of " + m.Name + " is stopped, because no session has the name now.", false
+	case m.Ping == store.PingStopped:
+		return "The ping of " + m.Name + " is stopped, because another session has the name now.", true
+	}
+	return "", false
+}
+
+// Ping tells a sender what became of the ping of a recipient.
+func Ping(p store.Ping) string {
+	at := ""
+	if p.At != nil {
+		if at = p.At.Local().Format("15:04"); time.Until(*p.At).Abs() > 12*time.Hour {
+			at = p.At.Local().Format("2006-01-02 15:04")
+		}
+	}
+	switch p.State {
+	case store.Pinged:
+		return fmt.Sprintf("%s was pinged (%s).", p.Member, Clean(p.Detail))
+	case store.PingUnanswered:
+		return fmt.Sprintf("%s was pinged, but it may not wake up (%s).", p.Member, Clean(p.Detail))
+	case store.PingStarted:
+		return fmt.Sprintf("A ping for %s is on its way. Its result is not known yet.", p.Member)
+	case store.PingScheduled:
+		return fmt.Sprintf("The next ping for %s is planned for %s, because the last one was a moment ago. It is left out when %[1]s looks at its inbox before.", p.Member, at)
+	case store.PingedBefore:
+		return fmt.Sprintf("%s was pinged at %s already and has not looked at its inbox since. It gets no new ping now.", p.Member, at)
+	}
+	s := fmt.Sprintf("%s could not be pinged: %s. It sees the message at its next inbox check.", p.Member, Clean(p.Detail))
+	if at != "" {
+		s += " The next try is possible from " + at + "."
+	}
+	return s
 }
 
 // Client is the name of the client in a list.
@@ -85,7 +130,21 @@ func Leaving(m store.RemovedMember) string {
 	if m.Unread > 0 {
 		s += ", " + Count(m.Unread, "unread message")
 	}
+	if m.Ping != store.PingOff {
+		s += ", its ping is deleted with the URL and the secret"
+	}
+	if m.PingProposed {
+		s += ", its proposed wake URL is deleted"
+	}
 	return s
+}
+
+// KeptWithPing says who is away and was left out of a removal. It is empty without anybody.
+func KeptWithPing(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	return "Away, but kept because a ping still wakes them: " + strings.Join(names, ", ") + "."
 }
 
 // Conversation describes a thread that is being deleted with the members in gone.
@@ -108,7 +167,7 @@ func Meanwhile(before, after store.Removal) string {
 	var news []string
 	for _, b := range before.Members {
 		if !slices.ContainsFunc(after.Members, func(a store.RemovedMember) bool { return a.Name == b.Name }) {
-			news = append(news, b.Name+" came back or was removed")
+			news = append(news, b.Name+" came back, got a ping or was removed")
 		}
 	}
 	for _, a := range after.Members {
@@ -127,6 +186,9 @@ func Meanwhile(before, after store.Removal) string {
 				state = "without a session now"
 			}
 			news = append(news, a.Name+" is "+state)
+		}
+		if b := before.Members[i]; b.Ping != a.Ping || b.PingProposed != a.PingProposed {
+			news = append(news, "the ping of "+a.Name+" changed")
 		}
 		if before.Members[i].Unread != a.Unread {
 			news = append(news, fmt.Sprintf("%s has %s now", a.Name, Count(a.Unread, "unread message")))

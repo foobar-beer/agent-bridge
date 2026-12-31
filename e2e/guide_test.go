@@ -18,7 +18,7 @@ type guideTopic struct {
 // foreign are the commands of other programs in the guide. They would change the machine.
 var foreign = regexp.MustCompile(`^(gh api repos/|claude plugin |grok plugin |/plugin |/agent-bridge:join )`)
 
-var quoted = regexp.MustCompile("`(agent-bridge [^`]*)`")
+var quoted = regexp.MustCompile("`((?:echo 'URL' \\| )?agent-bridge [^`]*)`")
 
 // Every command in the guide runs against the real program, so that the help stays right when a command
 // changes. NAME is marketing-bot and OTHER is launch-bot.
@@ -45,12 +45,17 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 				continue
 			}
 			for _, c := range commands {
-				used[strings.Fields(c)[1]] = true
+				words := strings.Fields(c[strings.Index(c, "agent-bridge "):])
+				used[words[1]] = true
+				if words[1] == "wake" {
+					used["wake "+words[2]] = true
+				}
 			}
 			t.Run(topic.Topic, func(t *testing.T) { runGuide(newBox(t), text.Kind == "say", commands) })
 		}
 	}
-	for _, c := range []string{"join", "leave", "remove", "who", "send", "reply", "inbox", "read", "ack", "thread", "watch", "ui", "export", "version"} {
+	for _, c := range []string{"join", "leave", "remove", "who", "send", "reply", "inbox", "read", "ack", "thread", "watch", "ui", "export", "version",
+		"wake propose", "wake set", "wake test", "wake show", "wake off"} {
 		if !used[c] {
 			t.Errorf("the guide does not use %s any more or the test does not find it", c)
 		}
@@ -58,13 +63,20 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 }
 
 // runGuide runs the commands of one text one after the other. What the owner says to an agent runs inside
-// of a client, the rest in a plain terminal.
+// of a client, the rest in a plain terminal. The wake URL is one of the test.
 func runGuide(b box, agent bool, commands []string) {
 	b.t.Helper()
 	b.member("launch-bot")
+	var s *service
+	if strings.Contains(strings.Join(commands, "\n"), "agent-bridge wake ") {
+		s = b.newService()
+	}
 	run := func(line string) {
 		b.t.Helper()
-		words := strings.Fields(line)
+		if s != nil {
+			line = strings.ReplaceAll(line, "'URL'", "'"+s.URL+hookPath+"'")
+		}
+		words := strings.Fields(line[strings.Index(line, "agent-bridge "):])
 		switch words[1] {
 		case "ui":
 			p := b.pane(80, 24)
@@ -77,7 +89,13 @@ func runGuide(b box, agent bool, commands []string) {
 			if agent {
 				args = inClaude("c1", args...)
 			}
-			b.runAll(0, args)
+			cmd := b.command(args[0], args[1:]...)
+			if words[1] == "wake" && words[2] == "set" && !strings.Contains(line, "--bearer") {
+				cmd.Stdin = strings.NewReader(hookSecret)
+			}
+			if r, err := exec1(cmd); err != nil || r.code != 0 {
+				b.t.Fatalf("%s: %v %+v", line, err, r)
+			}
 		}
 	}
 	if strings.HasPrefix(commands[0], "agent-bridge join ") {
@@ -85,6 +103,13 @@ func runGuide(b box, agent bool, commands []string) {
 		commands = commands[1:]
 	} else {
 		b.runAll(0, inClaude("c1", bridge, "join", "marketing-bot"))
+	}
+	if s != nil && !agent {
+		// The bot did its part. Only the first confirmation comes from the guide.
+		run("echo 'URL' | agent-bridge wake propose --as marketing-bot")
+		if c := commands[0]; !strings.Contains(c, "wake set") || strings.Contains(c, "--bearer") {
+			run("agent-bridge wake set marketing-bot --as owner")
+		}
 	}
 	b.send("--as", "launch-bot", "--to", "marketing-bot,owner", "--title", "Launch copy", "x")
 	b.send("--as", "launch-bot", "--thread", "t1", "y")
@@ -97,8 +122,8 @@ func runGuide(b box, agent bool, commands []string) {
 func TestTheAppCopiesATextToTheClipboard(t *testing.T) {
 	b := newBox(t)
 	want := strings.TrimSpace(b.ok("guide", "grok-bot", "--text", "1"))
-	if n := strings.Count(want, "\n"); n != 7 {
-		t.Errorf("the text has %d line breaks, want the 7 of the page:\n%s", n, want)
+	if n := strings.Count(want, "\n"); n != 9 {
+		t.Errorf("the text has %d line breaks, want the 9 of the page:\n%s", n, want)
 	}
 	for _, c := range []struct{ name, setting, start string }{
 		{"in tmux with its defaults", "external", "agent-bridge ui"},

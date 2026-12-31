@@ -89,7 +89,7 @@ func printMembers(w io.Writer, members []store.MemberStatus, me string) {
 		if m.LastSeen != nil {
 			seen = clock(*m.LastSeen)
 		}
-		rows = append(rows, []string{name, text.Client(m.Client), text.Presence(m.Presence), text.Watcher(m.Watcher), fmt.Sprint(m.Unread), seen})
+		rows = append(rows, []string{name, text.Client(m.Client), text.Presence(m.Presence), text.Watcher(m), fmt.Sprint(m.Unread), seen})
 	}
 	if len(rows) > 1 {
 		table(w, rows)
@@ -99,10 +99,64 @@ func printMembers(w io.Writer, members []store.MemberStatus, me string) {
 	fmt.Fprintf(w, "\n%s\n", owner)
 }
 
+// printPings lists the members with their pings for the owner.
+func printPings(w io.Writer, list []store.PingInfo) {
+	if len(list) == 0 {
+		fmt.Fprintln(w, "No session has joined yet.")
+		return
+	}
+	rows := [][]string{{"NAME", "PING", "GOES TO", "LAST PING", "RESULT"}}
+	for _, p := range list {
+		state, target, last, result := string(p.Status), p.Target, "", []string{}
+		switch {
+		case p.Error != "":
+			state = "cannot be used"
+			result = append(result, text.Clean(p.Error))
+		case p.Status == store.PingStopped && p.Client == "":
+			state = "stopped, no session has the name"
+		case p.Status == store.PingStopped:
+			state = "stopped, another session has the name"
+		}
+		if p.Proposed != "" {
+			waits := "waits for your confirmation"
+			if p.Status == store.PingActive {
+				state += ", a new URL " + waits
+			} else {
+				state, target = waits, p.Proposed
+			}
+		}
+		if p.Auth == "bearer" {
+			target += " with the secret"
+		}
+		if p.PingedAt != nil {
+			last = clock(*p.PingedAt)
+		} else if p.Status == store.PingActive {
+			last = "never"
+		}
+		if p.FailedAt != nil {
+			result = append(result, "failed at "+clock(*p.FailedAt)+": "+text.Clean(p.Detail))
+		} else if p.Detail != "" {
+			result = append(result, text.Clean(p.Detail))
+		}
+		if p.Ignored > 0 {
+			result = append(result, text.Count(p.Ignored, "ping")+" since it last looked")
+		}
+		rows = append(rows, []string{p.Member, state, target, last, strings.Join(result, ", ")})
+	}
+	table(w, rows)
+}
+
 // printRemoval says what a removal takes away or took away.
 func printRemoval(w io.Writer, r store.Removal, withThreads bool) {
-	if len(r.Members) == 0 {
+	if kept := text.KeptWithPing(r.Pinged); kept != "" {
+		fmt.Fprintf(w, "%s\nRemove one of them by its name.\n", kept)
+		if len(r.Members) == 0 {
+			fmt.Fprintln(w, "Nobody was removed.")
+		}
+	} else if len(r.Members) == 0 {
 		fmt.Fprintln(w, "No session is away, nobody was removed.")
+	}
+	if len(r.Members) == 0 {
 		return
 	}
 	if r.Removed {

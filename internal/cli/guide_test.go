@@ -24,13 +24,13 @@ func TestGuide(t *testing.T) {
 	if out := guide(0); !strings.Contains(out, "  grok-bot     Connect Grok Bot\n") {
 		t.Errorf("the topics: %s", out)
 	}
-	if out := guide(0, "disconnect"); !strings.Contains(out, "[5] agent-bridge remove NAME --as jane\n") {
+	if out := guide(0, "disconnect"); !strings.Contains(out, "[6] agent-bridge remove NAME --as jane\n") {
 		t.Errorf("the page: %s", out)
 	}
-	if out := guide(0, "disconnect", "--name", "helper", "--text", "5"); out != "agent-bridge remove helper --as jane\n" {
+	if out := guide(0, "disconnect", "--name", "helper", "--text", "6"); out != "agent-bridge remove helper --as jane\n" {
 		t.Errorf("the text alone: %q", out)
 	}
-	if out := guide(0, "disconnect", "--text", "5", "--json"); !strings.Contains(out, `"text": "agent-bridge remove NAME --as jane"`) || strings.Contains(out, "leave") {
+	if out := guide(0, "disconnect", "--text", "6", "--json"); !strings.Contains(out, `"text": "agent-bridge remove NAME --as jane"`) || strings.Contains(out, "leave") {
 		t.Errorf("JSON: %s", out)
 	}
 	guide(2, "nothing")

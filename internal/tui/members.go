@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/foobar-beer/agent-bridge/internal/app"
 	"github.com/foobar-beer/agent-bridge/internal/store"
 	"github.com/foobar-beer/agent-bridge/internal/text"
 )
@@ -93,7 +95,7 @@ func (m *model) onRemoval(msg removalMsg) {
 // confirmRemoval asks for exactly what res names. why explains a question that comes back.
 func (m *model) confirmRemoval(req store.RemoveRequest, res store.Removal, why string) {
 	if len(res.Members) == 0 {
-		m.say("No session is away.")
+		m.say("%s", cmp.Or(text.KeptWithPing(res.Pinged), "No session is away."))
 		return
 	}
 	withThreads := req.WithThreads && len(res.Threads) > 0
@@ -110,6 +112,9 @@ func (m *model) confirmRemoval(req store.RemoveRequest, res store.Removal, why s
 	for _, v := range res.Members {
 		gone[v.Name] = true
 		lines = append(lines, "  "+text.Leaving(v))
+	}
+	if kept := text.KeptWithPing(res.Pinged); kept != "" {
+		lines = append(lines, kept)
 	}
 	first := &question{lines: slices.Clone(lines), after: after, yes: m.removal(req)}
 	if n := len(res.Threads); n > 0 {
@@ -182,18 +187,28 @@ func (m *model) viewMembers(width, height int) []string {
 		return m.fit(fmt.Sprintf("  %s  %s  %s  %s  %s  %s", m.fit(a, name), m.fit(b, client), m.fit(c, 10), m.fit(d, 7), m.fit(e, 6), f), width)
 	}
 	lines = append(lines, faint.Render(columns("NAME", "CLIENT", "SESSION", "WATCHER", "UNREAD", "LAST SEEN")))
-	at, room := m.memberAt(agents), max(1, height-len(lines)-2)
+	var notices []string
+	for _, v := range agents {
+		notice, todo := text.PingNotice(v)
+		if notice != "" {
+			notices = append(notices, m.fit(notice, width))
+		}
+		if todo {
+			notices = append(notices, m.fit(fmt.Sprintf("  In a terminal: %s wake set %s --as %s", app.Name, v.Name, m.me.Name), width))
+		}
+	}
+	at, room := m.memberAt(agents), max(1, height-len(lines)-2-len(notices))
 	top := min(max(0, at-room/2), max(0, len(agents)-room))
 	for i := top; i < min(len(agents), top+room); i++ {
 		v, seen := agents[i], ""
 		if v.LastSeen != nil {
 			seen = v.LastSeen.Local().Format("2006-01-02 15:04")
 		}
-		line := columns(v.Name, text.Client(v.Client), text.Presence(v.Presence), text.Watcher(v.Watcher), fmt.Sprint(v.Unread), seen)
+		line := columns(v.Name, text.Client(v.Client), text.Presence(v.Presence), text.Watcher(v), fmt.Sprint(v.Unread), seen)
 		if i == at {
 			line = reverse.Render("▌" + line[1:])
 		}
 		lines = append(lines, line)
 	}
-	return append(lines, "", faint.Render(owner))
+	return append(append(lines, "", faint.Render(owner)), notices...)
 }

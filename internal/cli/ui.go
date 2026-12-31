@@ -60,7 +60,9 @@ func ui(*flag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
+		var missed catchUp
 		return tui.Run(ctx, tui.Options{Store: c.store, Owner: owner, In: c.Stdin, Out: out, Now: c.Now, MembersEvery: c.Table.PollInterval(),
+			Ping: c.ping, CatchUp: func(ctx context.Context) { missed.run(ctx, c) },
 			Copy: c.copyText})
 	}
 }

@@ -3,9 +3,11 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -58,11 +60,19 @@ type terminal struct {
 	env    map[string]string
 	// table is the machine unless it is set.
 	table processes
+	// input is standard input, a file instead of a terminal.
+	input string
+	// started gets the arguments of every process that the program starts.
+	started *[]string
 }
 
 func (s terminal) run(args ...string) (code int, out, errOut string) {
 	s.t.Helper()
-	stdin, err := os.Open(os.DevNull)
+	file := filepath.Join(s.t.TempDir(), "stdin")
+	if err := os.WriteFile(file, []byte(s.input), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+	stdin, err := os.Open(file)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -78,6 +88,13 @@ func (s terminal) run(args ...string) (code int, out, errOut string) {
 				return s.home
 			}
 			return s.env[k]
+		},
+		Start: func(_ string, args ...string) (<-chan error, error) {
+			if s.started == nil {
+				return nil, errors.New("this test starts no process")
+			}
+			*s.started = append(*s.started, strings.Join(args, " "))
+			return make(chan error), nil
 		},
 	})
 	return code, o.String(), e.String()
@@ -153,9 +170,9 @@ func TestJoinNeedsASessionOrAReason(t *testing.T) {
 			_, command, _ := strings.Cut(failure.Message, "run: ")
 			want := "agent-bridge join helper --no-session"
 			if c.parent == inGrokBot {
-				want = "agent-bridge join helper --client grok-bot --session helper"
+				want = "agent-bridge join helper --client grok-bot --session helper-20"
 			}
-			if command != want {
+			if command = strings.TrimSpace(command); command != want && (c.parent != inGrokBot || !strings.HasPrefix(command, want)) {
 				t.Fatalf("the command is %q", command)
 			}
 			if code, _, errOut := s.run(strings.Fields(command)[1:]...); code != 0 {
@@ -175,11 +192,11 @@ func TestJoinNeedsASessionOrAReason(t *testing.T) {
 		t.Errorf("--no-session with a session: exit code %d", code)
 	}
 	for parent, want := range map[int]string{
-		inGrokBot: "run: agent-bridge join helper --client grok-bot --session helper --take-over\n",
-		inClaude:  "run: agent-bridge join helper --no-session --take-over\n",
+		inGrokBot: `run: agent-bridge join helper --client grok-bot --session helper-\d{8}-\d{4} --take-over\n$`,
+		inClaude:  `run: agent-bridge join helper --no-session --take-over\n$`,
 	} {
 		s.parent = parent
-		if _, _, errOut := s.run("join", "helper", "--take-over"); !strings.HasSuffix(errOut, want) {
+		if _, _, errOut := s.run("join", "helper", "--take-over"); !regexp.MustCompile(want).MatchString(errOut) {
 			t.Errorf("with --take-over the error is %q", errOut)
 		}
 	}

@@ -105,7 +105,7 @@ func secure(dir, path string) error {
 		if err != nil {
 			return err
 		}
-		own := []string{config.FileName, FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal", draftsName, draftsName + ".new"}
+		own := []string{config.FileName, FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal", draftsName, draftsName + ".new", wakeDir}
 		for _, e := range entries {
 			if !slices.Contains(own, e.Name()) {
 				return fmt.Errorf("%s is open to other users and holds other files, such as %s: choose another directory or run chmod 700 on it", dir, e.Name())
@@ -242,10 +242,15 @@ var errNotChecked = errors.New("a process has to be checked first")
 // process ends the transaction, the check runs outside and fn starts again. Because fn reads the
 // binding again, a session that changed in the meantime leads to a new question.
 func (s *Store) writeChecked(ctx context.Context, fn func(tx *sql.Tx, presence func(Process) (Presence, error)) error) error {
+	return s.checked(ctx, s.write, fn)
+}
+
+// checked does the same with write or read as the transaction.
+func (s *Store) checked(ctx context.Context, transaction func(context.Context, func(*sql.Tx) error) error, fn func(tx *sql.Tx, presence func(Process) (Presence, error)) error) error {
 	known := map[Process]Presence{}
 	for {
 		var open Process
-		err := s.write(ctx, func(tx *sql.Tx) error {
+		err := transaction(ctx, func(tx *sql.Tx) error {
 			return fn(tx, func(p Process) (Presence, error) {
 				if p.PID == 0 {
 					return Unknown, nil
