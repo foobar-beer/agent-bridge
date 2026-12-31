@@ -523,3 +523,64 @@ func TestRemovingAllThatAreAwayKeepsWhoIsPinged(t *testing.T) {
 	w.same("members", w.names(), []string{"owner", "pinged"})
 	w.same("status", w.status("pinged"), "active false")
 }
+
+// A bot can be woken and look before the answer to the request arrives here.
+func TestALookDuringTheRequestCounts(t *testing.T) {
+	for name, react := range map[string]func(w *world, m Member, id int64){
+		"inbox": func(w *world, m Member, _ int64) { w.look(m) },
+		"read":  func(w *world, m Member, id int64) { _, err := w.Read(w.Context(), m, []int64{id}); w.check(err) },
+		"ack":   func(w *world, m Member, id int64) { w.check(w.Ack(w.Context(), m, []int64{id})) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, nil)
+			a, b := w.join("alpha"), w.join("beta")
+			w.setPing("beta")
+			first := w.start(a, "beta")
+			w.same("claimed", w.claim("p"), "beta 0s")
+			react(w, b, first.ID)
+			w.finish("p", "beta", wake.Accepted)
+			w.post(a, first.ThreadID)
+			w.same("the next ping", w.claim("p"), "beta 2m0s")
+			w.clock = w.clock.Add(pingGap)
+			w.pinged("beta")
+
+			// Without a look after that one the long wait begins.
+			w.post(a, first.ThreadID)
+			w.clock = w.clock.Add(pingGap)
+			w.same("due without a look", w.due(), false)
+		})
+	}
+}
+
+func TestAPingNeedsASessionToWake(t *testing.T) {
+	w := newWorld(t, nil)
+	ctx := w.Context()
+	a := w.join("alpha")
+	_, err := w.Join(ctx, JoinRequest{Name: "beta"})
+	w.check(err)
+	w.refused(KindRefused, second(w.SetPing(ctx, w.owner, "beta", hook, wake.Method{})))
+	_, _, _, err = w.ProposePing(ctx, w.get("beta"), webhook(hook.URL))
+	w.refused(KindRefused, err)
+	w.start(a, "beta")
+	w.same("due without a session", w.due(), false)
+	// An earlier build of the program stored such a ping.
+	w.check(w.saveWake("beta", wakeFile{Method: hook}))
+	w.start(a, "beta")
+	w.same("due with a ping for nobody", w.due(), false)
+	w.same("its status", w.status("beta"), "stopped false")
+	_, err = w.PingMethod(ctx, w.owner, "beta")
+	w.refused(KindRefused, err)
+
+	// A bot whose session is away can be woken, that is what the ping is for.
+	away := w.joinAt("gamma", 7, false)
+	w.setPing("gamma")
+	w.start(a, "gamma")
+	w.pinged("gamma")
+	w.check(w.Leave(ctx, away))
+	w.refused(KindRefused, second(w.SetPing(ctx, w.owner, "gamma", hook, wake.Method{})))
+	_, err = w.PingMethod(ctx, w.owner, "gamma")
+	w.refused(KindRefused, err)
+	w.same("after leave", w.status("gamma"), "stopped false")
+	w.joinAt("gamma", 8, false)
+	w.same("the same session again", w.status("gamma"), "active false")
+}

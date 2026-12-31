@@ -230,7 +230,8 @@ func (s *Store) Inbox(ctx context.Context, m Member, all bool) ([]InboxItem, err
 	if err == nil {
 		// The next message may cause a ping again. The list matters more than a failure here.
 		_ = s.updateWake(ctx, m.Name, func(v *wakeState) {
-			v.Looked, v.Held, v.Ignored = max(v.Looked, last), held, 0
+			v.Looked, v.Held = max(v.Looked, last), held
+			v.react()
 		})
 	}
 	return list, err
@@ -295,10 +296,10 @@ func (s *Store) Ack(ctx context.Context, m Member, ids []int64) error {
 	return err
 }
 
-// reacted records that a member did something with its mail, so its last ping was not in vain. Unlike
-// the inbox this does not show that it knows about the other messages.
+// reacted records that a member read or acknowledged mail. Unlike the inbox this does not show that it
+// knows about the other messages.
 func (s *Store) reacted(ctx context.Context, m Member) {
-	_ = s.updateWake(ctx, m.Name, func(v *wakeState) { v.Ignored = 0 })
+	_ = s.updateWake(ctx, m.Name, (*wakeState).react)
 }
 
 // messages loads messages with their deliveries. where is a condition on the message m.
