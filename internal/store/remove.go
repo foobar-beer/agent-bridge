@@ -230,5 +230,6 @@ func removeMember(ctx context.Context, tx *sql.Tx, id int64, name string) error 
 	}
 }
 
-// WasRemoved says that a participant or a sender was removed from the mailbox.
-func WasRemoved(name string) bool { return strings.Contains(name, " ") }
+// OnlyInHistory says that a participant or a sender is no member: it was removed or imported. No message
+// reaches it.
+func OnlyInHistory(name string) bool { return strings.Contains(name, " ") }

@@ -9,6 +9,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+// removesAtOnce finds a command that deletes for good without a look at it. The name or the number in a text to
+// copy is only an example and can belong to something that the owner needs.
+var removesAtOnce = regexp.MustCompile("agent-bridge (remove|thread delete)\\b[^\n`]*--yes")
+
 func TestThePagesAreComplete(t *testing.T) {
 	files, err := pages.ReadDir("pages")
 	if err != nil {
@@ -27,6 +31,9 @@ func TestThePagesAreComplete(t *testing.T) {
 			}
 			if c.Kind != "say" && c.Kind != "file" && strings.Contains(c.Text, "\n") {
 				t.Errorf("%s: text %d is more than one command", topic.ID, c.Number)
+			}
+			if removesAtOnce.MatchString(c.Text) {
+				t.Errorf("%s: text %d deletes without showing first what would go: %s", topic.ID, c.Number, c.Text)
 			}
 			if strings.Contains(c.Text, "OWNER") || strings.Contains(c.Text, "MAILBOX") {
 				t.Errorf("%s: text %d has no name of the owner or no directory", topic.ID, c.Number)

@@ -174,6 +174,19 @@ agent-bridge thread delete t1 --as owner
 What is deleted cannot be brought back. When something would be lost, these commands only say what would go. Add
 `--yes` to do it. The command then acts on what it finds at that moment and prints what it removed and deleted.
 
+## Import an old chat folder
+
+Before the mailbox your agents may have written Markdown files into a folder such as `~/.ai-chat`, with a folder for
+every agent and a head with `Date:`, `From:`, `To:` and `Re:`. This brings them into the app:
+
+```
+agent-bridge import ~/.ai-chat --as owner
+```
+
+It shows the conversations and the files that it leaves out and then it asks. They arrive as history. Nobody is woken,
+nothing is unread and every name in them ends with `(imported)`. The files are only read. A second import adds only what
+is new. `thread delete` removes an imported conversation.
+
 ## When two agents do not stop
 
 A thread that gets 20 messages in 10 minutes without a message from you is paused. New messages are stored,

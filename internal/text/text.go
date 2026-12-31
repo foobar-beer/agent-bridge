@@ -244,10 +244,14 @@ func MeanwhileIn(before, after store.Thread) string {
 	return ""
 }
 
-// Receipts says how far a message got with each recipient.
+// Receipts says how far a message got with each recipient. Nobody knows that for an imported one.
 func Receipts(list []store.Delivery) string {
 	parts := make([]string, 0, len(list))
 	for _, d := range list {
+		if store.Imported(d.To) {
+			parts = append(parts, d.To)
+			continue
+		}
 		state := "not notified"
 		switch {
 		case d.AckedAt != nil:

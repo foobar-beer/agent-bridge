@@ -79,7 +79,7 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 			}
 		})
 	}
-	for _, c := range []string{"join", "leave", "remove", "who", "send", "reply", "inbox", "read", "ack", "thread", "watch", "ui", "export", "version",
+	for _, c := range []string{"join", "leave", "remove", "who", "send", "reply", "inbox", "read", "ack", "thread", "watch", "ui", "export", "import", "version",
 		"wake propose", "wake set", "wake test", "wake show", "wake off"} {
 		if !used[c] {
 			t.Errorf("the guide does not use %s any more or the test does not find it", c)
@@ -157,6 +157,9 @@ func (p *guidePage) run(agent bool, line string) {
 		for !strings.HasPrefix(w.next(startup), fmt.Sprintf("m%d ", m.ID)) {
 		}
 	default:
+		if words[1] == "import" {
+			p.oldChat(filepath.Join(filepath.Dir(p.home), ".ai-chat"))
+		}
 		args := []string{"sh", "-c", "cd " + p.t.TempDir() + " && " + line}
 		if agent {
 			args = inClaude("c1", args...)

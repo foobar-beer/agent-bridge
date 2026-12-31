@@ -46,7 +46,7 @@ func (m *model) replyTitle() string {
 	}
 	var others []string
 	for _, name := range c.detail.Participants {
-		if name != m.me.Name && !store.WasRemoved(name) {
+		if name != m.me.Name && !store.OnlyInHistory(name) {
 			others = append(others, name)
 		}
 	}
