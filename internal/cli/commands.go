@@ -48,7 +48,9 @@ error names the command to use.`,
 			setup: join,
 		},
 		{name: "leave", usage: "leave", summary: "Release the name of this session", caller: true, setup: leave,
-			details: "The mailbox stays. The next session that joins under the name finds its messages."},
+			details: `
+The mailbox stays. The next session that joins under the name finds its messages. A watcher that was
+started with --as NAME goes on, so stop it too.`},
 		{
 			name:    "remove",
 			usage:   "remove NAME [--with-threads] [--yes] | remove --away [--with-threads] [--yes]",
@@ -133,7 +135,12 @@ run sends the pings that are due and needs no name. The program starts it by its
 			details: `
 The app shows every thread live. The owner reads and answers there, starts threads, joins them,
 marks them as done, continues paused ones and deletes them. It always acts as the owner from
-config.json, so it does not start inside an AI session. The key ? shows the keys.`},
+config.json, so it does not start inside an AI session. The key ? opens the help.`},
+		{name: "guide", usage: "guide [TOPIC] [--name NAME] [--text NUMBER]", summary: "Explain how agents join and leave and the everyday tasks", setup: guideCommand,
+			details: `
+Without a topic it lists the topics. The app shows the same pages with the key ?. The texts to
+paste have numbers. --text prints only the one with that number, without line breaks that do not
+belong to it. So it can go to the clipboard: | xclip -selection clipboard, on a Mac | pbcopy.`},
 		{name: "export", usage: "export [THREAD...]", summary: "Print threads as Markdown", setup: export,
 			details: "Without an argument it exports every thread. It marks nothing as read."},
 		{name: "version", usage: "version", summary: "Print the version", setup: version},

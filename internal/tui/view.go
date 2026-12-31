@@ -6,7 +6,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/foobar-beer/agent-bridge/internal/app"
 	"github.com/foobar-beer/agent-bridge/internal/store"
 	"github.com/foobar-beer/agent-bridge/internal/text"
 )
@@ -55,7 +54,7 @@ func (m *model) screen() (string, *tea.Cursor) {
 	}
 	height := m.height - 1
 	if m.help {
-		return m.frame(helpLines(), faint.Render("Any key closes this.")), nil
+		return m.viewHelp()
 	}
 
 	if m.at == inMembers {
@@ -139,8 +138,8 @@ func (m *model) footer() []string {
 func (m *model) question() ([]string, int) {
 	var lines []string
 	for _, l := range m.ask.lines {
-		for _, r := range wrapBody(l, m.width, m.cells) {
-			lines = append(lines, r.text)
+		for _, r := range text.Wrap(l, m.width, m.cells) {
+			lines = append(lines, r.Text)
 		}
 	}
 	room := max(1, m.height-2)
@@ -159,20 +158,20 @@ func (m *model) status() string {
 		return alert.Render(oneLine(m.loadFail))
 	}
 	if m.at == inList && slices.ContainsFunc(m.members, func(v store.MemberStatus) bool { _, todo := text.PingNotice(v); return todo }) {
-		return bold.Render("A ping waits for you, m shows it") + faint.Render("  enter open  n new  ? keys  q quit")
+		return bold.Render("A ping waits for you, m shows it") + faint.Render("  enter open  n new  ? help  q quit")
 	}
-	hints := "enter open  n new  b everybody  m members  d done  c continue  ? keys  q quit"
+	hints := "enter open  n new  b everybody  m members  d done  c continue  ? help  q quit"
 	switch {
 	case m.at == inMembers:
 		hints = "ctrl+x remove  ctrl+a remove all that are away  esc back"
 	case m.at == inForm && m.form.field == fieldTo:
 		hints = "space choose  a all or none  tab next  ctrl+s send  esc close, text is kept"
 	case m.at == inForm:
-		hints = "tab next  ctrl+s send  esc close, text is kept  ctrl+z undo  f1 keys"
+		hints = "tab next  ctrl+s send  esc close, text is kept  ctrl+z undo  f1 help"
 	case m.at == inChat && m.reply != nil:
-		hints = "ctrl+s send  enter new line  esc close, text is kept  ctrl+z undo  f1 keys"
+		hints = "ctrl+s send  enter new line  esc close, text is kept  ctrl+z undo  f1 help"
 	case m.at == inChat:
-		hints = "r reply  t join  a acknowledge  d done  c continue  ? keys  esc threads"
+		hints = "r reply  t join  a acknowledge  d done  c continue  ? help  esc threads"
 	}
 	return faint.Render(hints)
 }
@@ -182,7 +181,6 @@ func helpLines() []string {
 		return "  " + bold.Render(key) + strings.Repeat(" ", max(1, 22-len(key))) + what
 	}
 	return []string{
-		bold.Render(app.Name + " keys"),
 		line("up down, j k", "Move in the list or scroll the conversation"),
 		line("pgup pgdn, g G", "Scroll a page, go to the start or the end"),
 		line("enter / esc", "Open a thread or reply / go back"),
@@ -196,8 +194,7 @@ func helpLines() []string {
 		bold.Render("In a conversation"),
 		line("r", "Reply to the chosen or the newest message"),
 		line("J K, shift+down up", "Choose the next or the previous message"),
-		line("t", "Take part without writing"),
-		line("a", "Acknowledge the chosen message or all you have read"),
+		line("t / a", "Take part without writing / acknowledge what you read"),
 		"",
 		bold.Render("While writing"),
 		line("ctrl+s, ctrl+enter", "Send. Enter starts a new line"),

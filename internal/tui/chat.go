@@ -36,7 +36,7 @@ type chat struct {
 	// The drawn messages. blocks[i] is where message i begins and ends in lines.
 	lines   []string
 	blocks  []span
-	bodies  map[int64][]row
+	bodies  map[int64][]text.Row
 	width   int
 	changed bool
 
@@ -54,7 +54,7 @@ type span struct{ from, body, to int }
 
 func newChat(id int64) chat {
 	return chat{id: id, unread: map[int64]bool{}, fresh: map[int64]bool{}, shown: map[int64]int{}, seen: map[int64]bool{}, marking: map[int64]bool{},
-		bodies: map[int64][]row{}, follow: true}
+		bodies: map[int64][]text.Row{}, follow: true}
 }
 
 func (m *model) open(id int64) tea.Cmd {
@@ -182,7 +182,7 @@ func (m *model) arrange() {
 		}
 		old, bodies, resized := c.blocks, c.bodies, width != c.width
 		if resized {
-			c.bodies = map[int64][]row{}
+			c.bodies = map[int64][]text.Row{}
 		}
 		c.width, c.changed = width, false
 		m.draw(c)
@@ -221,10 +221,10 @@ func (m *model) arrange() {
 }
 
 // letters counts what a body shows apart from spaces. No width changes that number.
-func letters(rows []row) int {
+func letters(rows []text.Row) int {
 	n := 0
 	for _, r := range rows {
-		for _, v := range r.text {
+		for _, v := range r.Text {
 			if v != ' ' {
 				n++
 			}
@@ -234,7 +234,7 @@ func letters(rows []row) int {
 }
 
 // rowsWithin counts the rows that lie completely within the first n letters.
-func rowsWithin(rows []row, n int) int {
+func rowsWithin(rows []text.Row, n int) int {
 	for i := range rows {
 		if n -= letters(rows[i : i+1]); n < 0 {
 			return i
@@ -270,21 +270,21 @@ func (m *model) draw(c *chat) {
 		}
 		c.lines = append(c.lines, m.cut(head, room))
 		if v.From == m.me.Name {
-			for _, l := range breakLine(text.Receipts(v.Deliveries), room, m.cells, true) {
+			for _, l := range text.BreakLine(text.Receipts(v.Deliveries), room, m.cells, true) {
 				c.lines = append(c.lines, faint.Render(l))
 			}
 		}
 		body, ok := c.bodies[v.ID]
 		if !ok {
-			body = wrapBody(v.Body, room, m.cells)
+			body = text.Wrap(v.Body, room, m.cells)
 			c.bodies[v.ID] = body
 		}
 		start := len(c.lines)
 		for _, r := range body {
-			if r.code {
-				r.text = code.Render(r.text)
+			if r.Code {
+				r.Text = code.Render(r.Text)
 			}
-			c.lines = append(c.lines, r.text)
+			c.lines = append(c.lines, r.Text)
 		}
 		c.blocks = append(c.blocks, span{from, start, len(c.lines)})
 		c.lines = append(c.lines, "")

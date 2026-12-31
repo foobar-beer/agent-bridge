@@ -1,0 +1,111 @@
+package guide
+
+import (
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+func TestThePagesAreComplete(t *testing.T) {
+	files, err := pages.ReadDir("pages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := map[string]bool{"not-found.md": true}
+	for _, topic := range Topics("", "jane") {
+		used[topic.ID+".md"] = true
+		copies := topic.Copies()
+		if topic.Title == "" || len(topic.Title) > 40 || len(copies) == 0 || len(copies) > 9 {
+			t.Errorf("%s has the title %q and %d texts", topic.ID, topic.Title, len(copies))
+		}
+		for _, c := range copies {
+			if c.Kind != "sh" && c.Kind != "say" && c.Kind != "claude" {
+				t.Errorf("%s: text %d is of the kind %q", topic.ID, c.Number, c.Kind)
+			}
+			if c.Kind != "say" && strings.Contains(c.Text, "\n") {
+				t.Errorf("%s: text %d is more than one command", topic.ID, c.Number)
+			}
+			if strings.Contains(c.Text, "OWNER") {
+				t.Errorf("%s: text %d has no name of the owner", topic.ID, c.Number)
+			}
+		}
+		for _, p := range topic.parts {
+			// The test in e2e runs only the commands in the texts to copy.
+			if p.kind == "" && regexp.MustCompile("(^| )agent-bridge [a-z]|`|^@").MatchString(p.body) {
+				t.Errorf("%s: a command outside of the texts to copy: %s", topic.ID, p.body)
+			}
+			if regexp.MustCompile(`[–—]|, and `).MatchString(p.body) {
+				t.Errorf("%s: wrong punctuation: %s", topic.ID, p.body)
+			}
+		}
+		for _, l := range topic.Lines(50, ansi.WcWidth) {
+			if ansi.StringWidth(l.Label+l.Text) > 50 {
+				t.Errorf("%s: too long: %q", topic.ID, l.Label+l.Text)
+			}
+		}
+	}
+	for _, f := range files {
+		if !used[f.Name()] {
+			t.Errorf("%s is on no list", f.Name())
+		}
+	}
+}
+
+func TestTheNameGoesIntoTheTexts(t *testing.T) {
+	for _, topic := range Topics("helper", "jane") {
+		for _, c := range topic.Copies() {
+			if strings.Contains(c.Text, "NAME") {
+				t.Errorf("%s: text %d still has the placeholder: %s", topic.ID, c.Number, c.Text)
+			}
+		}
+	}
+}
+
+// The routines that a Grok Bot creates have to be the ones that it deletes later. It checks its inbox
+// every 5 minutes until the owner says that the wake URL works.
+func TestTheRoutinesOfGrokBotHaveOneName(t *testing.T) {
+	for id, want := range map[string][]string{
+		"grok-bot": {`Create a routine with the name "Watch agent-bridge inbox"`, `Create a second routine with the name "Wake from agent-bridge"`,
+			`Create a routine with the name "Wake from agent-bridge"`, `at the routine "Wake from agent-bridge"`, `Keep the routine "Wake from agent-bridge"`,
+			"Keep the 5 minutes until I tell you that the wake URL works.", "The wake URL works. Let the routine that checks"},
+		"disconnect": {"delete your routines \"Watch agent-bridge inbox\" and \"Wake from agent-bridge\", then run `agent-bridge leave",
+			`Delete your routines "Watch agent-bridge inbox" and "Wake from agent-bridge".`},
+	} {
+		for _, w := range want {
+			if !strings.Contains(page(id), w) {
+				t.Errorf("%s does not say: %s", id, w)
+			}
+		}
+	}
+}
+
+// Nothing runs the installer in a test, so at least there is only one way to call it.
+func TestTheInstallCommandIsTheOneOfTheReadme(t *testing.T) {
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, topic := range Topics("", "jane") {
+		if topic.ID == "update" && !strings.Contains(string(readme), "\n"+topic.Copies()[0].Text+"\n") {
+			t.Errorf("README.md does not have: %s", topic.Copies()[0].Text)
+		}
+	}
+}
+
+// The page of Grok Bot names some of its texts by their number.
+func TestTheNumbersOnThePageOfGrokBot(t *testing.T) {
+	copies := Topics("", "jane")[2].Copies()
+	for number, want := range map[int]string{2: "echo 'URL' | agent-bridge wake propose", 3: "wake set NAME --as jane", 6: "wake set NAME --bearer --as jane"} {
+		if !strings.Contains(copies[number-1].Text, want) {
+			t.Errorf("text %d is not the one with %q: %s", number, want, copies[number-1].Text)
+		}
+	}
+	for _, w := range []string{"again with [3]", "use [6]", "Paste [2] again"} {
+		if !strings.Contains(page("grok-bot"), w) {
+			t.Errorf("the page does not say %q any more", w)
+		}
+	}
+}

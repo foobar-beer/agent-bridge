@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1074,10 +1073,74 @@ func TestALongQuestionScrolls(t *testing.T) {
 	s.same("threads", len(s.threads), 0)
 }
 
-func TestTheHelpFitsTheSmallScreen(t *testing.T) {
-	s := newScreen(t).start()
+func TestTheHelp(t *testing.T) {
+	s := newScreen(t)
+	s.post("alpha", store.SendRequest{To: []string{"owner"}, Title: "Talk", Body: "x"})
+	s.start()
+	var copied string
+	s.opt.Copy = func(_ context.Context, text string) error { copied = text; return nil }
+
+	// The list fits on the small screen and the keys are one more key away.
 	s.press("?")
-	s.shows("Delete a thread for good", "Undo / redo", "is not proven.", "Any key closes this.")
+	s.shows("Help", "AGENTS", "▌ Connect Claude Code", "Disconnect an agent", "EVERY DAY", "Install or update", "THIS APP", "Keys", "? keys")
+	s.press("?")
+	s.shows("agent-bridge keys", "Delete a thread for good", "Undo / redo", "is not proven.")
+	s.press("esc", "k", "k")
+	s.shows("▌ Save a conversation")
+
+	// A page scrolls. A digit copies the text with that number as it is, without the line breaks of the
+	// screen.
+	s.press("g", "down", "down", "down", "enter")
+	s.shows("Connect another agent")
+	s.press("9")
+	s.same("copied without such a text", copied, "")
+	s.press("esc", "up", "enter")
+	s.shows("Connect Grok Bot", "more lines below", "Paste this text", "[1] You share", "1 to 9 copy a text")
+	s.press("1")
+	s.shows("Copied. Not there? agent-bridge guide grok-bot --text 1")
+	s.same("copied", strings.Contains(copied, "`agent-bridge join NAME --client grok-bot --session NAME-$(date +%Y%m%d-%H%M)`. If the name belongs to another session, ask me"), true)
+	s.press("G")
+	s.shows("If it does not work, install the program.")
+	s.hides("more lines below")
+
+	// The name goes into every text. A bad one is refused.
+	s.press("n")
+	s.write("grok")
+	s.press("enter")
+	s.shows("Name: grok", "grok")
+	s.same("the field after a bad name", s.guide.asking != nil, true)
+	s.write("-helper")
+	s.press("enter", "g")
+	s.shows("Name: grok-helper", "`grok-helper`")
+	s.press("1")
+	s.shows("Copied. Not there? agent-bridge guide grok-bot --text 1 --name grok-helper")
+	s.same("copied with the name", strings.Contains(copied, "NAME"), false)
+	s.resize(60, 20)
+	s.press("1")
+	s.shows("Copied. Not there?", "\nagent-bridge guide grok-bot --text 1 --name grok-helper")
+	s.press("G")
+	s.shows("If it does not work, install the program.")
+	s.resize(80, 24)
+	s.opt.Copy = func(context.Context, string) error { return context.DeadlineExceeded }
+	s.press("2")
+	s.shows("The text could not be copied")
+
+	s.press("esc")
+	s.shows("AGENTS")
+	s.press("esc")
+	s.shows("Threads", "Talk")
+
+	// It opens from everywhere and leads back to the same place.
+	s.press("enter", "r")
+	s.write("half a thought?")
+	s.press("f1")
+	s.shows("AGENTS")
+	s.press("q")
+	s.shows("Answer m1", "half a thought?")
+	s.press("esc", "?", "esc", "esc", "n", "f1", "esc")
+	s.shows("New thread")
+	s.press("esc", "m", "?", "esc")
+	s.shows("Members")
 }
 
 // Every line has to fit and the cursor has to be on the screen, whatever the size and the state.
@@ -1089,7 +1152,7 @@ func TestEveryStateFitsEverySize(t *testing.T) {
 		s.post("alpha", store.SendRequest{To: []string{"owner"}, Title: fmt.Sprintf("Thread %d", i), Body: "x"})
 	}
 	s.start()
-	states := [][]string{{}, {"enter"}, {"r"}, {"a", "enter", "b", "enter"}, {"esc", "d"}, {"n", "n", "esc", "?"}, {"esc", "n"}, {"tab"}, {"x", "tab"}, {"enter", "y"}, {"esc", "m"}, {"ctrl+x"}, {"t"}, {"x", "esc"}}
+	states := [][]string{{}, {"enter"}, {"r"}, {"a", "enter", "b", "enter"}, {"esc", "d"}, {"n", "n", "esc", "?"}, {"enter", "1"}, {"n"}, {"esc", "?"}, {"esc", "esc", "n"}, {"tab"}, {"x", "tab"}, {"enter", "y"}, {"esc", "m"}, {"ctrl+x"}, {"t"}, {"x", "esc"}}
 	for _, keys := range states {
 		s.press(keys...)
 		for _, size := range [][2]int{{80, 24}, {40, 14}, {61, 17}, {109, 30}, {110, 24}, {200, 60}, {39, 24}, {80, 13}, {5, 2}} {
@@ -1177,49 +1240,4 @@ func TestAnErrorOfTheDatabaseIsShown(t *testing.T) {
 	s.send(loadedMsg{err: &store.Error{Kind: store.KindNewer, Message: "newer"}})
 	s.same("a newer database ends the app", s.quit, true)
 	s.same("the reason", s.fatal, "newer")
-}
-
-func TestWrapping(t *testing.T) {
-	plain := func(rows []row) []string {
-		var l []string
-		for _, r := range rows {
-			mark := " "
-			if r.code {
-				mark = "|"
-			}
-			l = append(l, mark+r.text)
-		}
-		return l
-	}
-	for _, c := range []struct {
-		name, body string
-		want       []string
-	}{
-		{"prose breaks at spaces", "one two three four", []string{" one two", " three four"}},
-		{"a list item continues under its text", "- one two three", []string{" - one two", "   three"}},
-		{"a long word breaks at the edge", "see 0123456789abcdef", []string{" see", " 0123456789", " abcdef"}},
-		{"code keeps its spaces", "```\na  b  c  d  e\n\tx\n```\nend", []string{"|```", "|a  b  c  d", "|  e", "|    x", "|```", " end"}},
-		{"a shorter fence inside does not end code", "````\n```\n````\nend", []string{"|````", "|```", "|````", " end"}},
-		{"wide characters", "漢字漢字漢字", []string{" 漢字漢字漢", " 字"}},
-		{"empty lines and control characters", "a\n\nb\x1b[31m\r\n\n", []string{" a", " ", " b[31m"}},
-	} {
-		if got := plain(wrapBody(c.body, 10, ansi.WcWidth)); !slices.Equal(got, c.want) {
-			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
-		}
-	}
-	// Nothing but spaces may be lost.
-	body := "A paragraph with several words.\n\n1. first item that is long\n  - `code` and  two spaces\n> a quote that goes on and on\n        deep indentation that is wide\nhttps://example.com/" + strings.Repeat("path/", 9)
-	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
-	for width := 4; width < 90; width++ {
-		var b strings.Builder
-		for _, r := range wrapBody(body, width, ansi.GraphemeWidth) {
-			if ansi.StringWidth(r.text) > width {
-				t.Fatalf("width %d: %q is too long", width, r.text)
-			}
-			b.WriteString(r.text)
-		}
-		if squeeze(b.String()) != squeeze(body) {
-			t.Fatalf("width %d lost text:\n%s", width, b.String())
-		}
-	}
 }

@@ -382,6 +382,21 @@ func TestTheTerminalHidesWhatIsTyped(t *testing.T) {
 	p.press("agent-bridge wake test receiver --as owner", "Enter")
 	p.shows("the service answered HTTP 200")
 	s.pings(1, startup)
+
+	// The URL stays. A new secret is the only question, a change of the way to use it asks nothing.
+	p.press(command, "Enter")
+	p.shows("The URL at https://127.0.0.1:")
+	p.shows("Secret for receiver")
+	p.write("second-" + hookSecret)
+	p.press("Enter")
+	p.shows("It is signed with the secret")
+	p.press(command+" --bearer", "Enter")
+	p.shows("It carries the secret itself")
+	p.press("clear; agent-bridge wake test receiver --as owner", "Enter")
+	p.shows("the service answered HTTP 200")
+	if r := s.next(); r.URL.Path != hookPath || r.Header.Get("Authorization") != "Bearer second-"+hookSecret {
+		t.Errorf("the request is %s %v", r.URL.Path, r.Header)
+	}
 	if screen := p.screen(); strings.Contains(screen, "hidden") {
 		t.Errorf("the terminal shows a secret:\n%s", screen)
 	}
