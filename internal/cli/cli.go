@@ -1,0 +1,292 @@
+// Package cli is the command line. It reads arguments, finds out who is calling and prints what the
+// store returns. The rules of the mailbox are in package store.
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/foobar-beer/agent-bridge/internal/app"
+	"github.com/foobar-beer/agent-bridge/internal/config"
+	"github.com/foobar-beer/agent-bridge/internal/identity"
+	"github.com/foobar-beer/agent-bridge/internal/proc"
+	"github.com/foobar-beer/agent-bridge/internal/store"
+)
+
+// The exit codes. They are documented in the help and in docs/design.md and stay stable.
+const (
+	exitOK        = 0
+	exitError     = 1 // something unexpected, for example a full disk
+	exitUsage     = 2 // wrong arguments or invalid input
+	exitCaller    = 3 // it is not clear who is calling, or the session has not joined
+	exitNotFound  = 4 // no such member, thread or message
+	exitNameInUse = 5 // another session has the name
+	exitRefused   = 6 // a rule of the mailbox forbids it
+	exitNewer     = 7 // the database belongs to a newer version of the program
+)
+
+// Env is everything a command uses from its surroundings.
+type Env struct {
+	Stdin  *os.File
+	Stdout io.Writer
+	Stderr io.Writer
+	Getenv func(string) string
+	Table  proc.Table
+	PID    int
+	Parent int
+	Now    func() time.Time
+}
+
+// System is the real environment.
+func System() Env {
+	return Env{
+		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv,
+		Table: proc.System(), PID: os.Getpid(), Parent: os.Getppid(), Now: time.Now,
+	}
+}
+
+type command struct {
+	name    string
+	usage   string
+	summary string
+	details string
+	// caller says that the command acts for a member and accepts the flags that name one.
+	caller bool
+	setup  func(*flag.FlagSet) runner
+}
+
+type runner func(ctx context.Context, c *call, args []string) error
+
+// call is one run of one command.
+type call struct {
+	Env
+	json    bool
+	as      string
+	client  string
+	session string
+	store   *store.Store
+	config  config.Config
+	home    string
+}
+
+// Run executes one command and returns the exit code.
+func Run(ctx context.Context, args []string, env Env) int {
+	if len(args) == 0 {
+		fmt.Fprint(env.Stderr, overview())
+		return exitUsage
+	}
+	name, args := args[0], args[1:]
+	switch name {
+	case "help", "-h", "--help":
+		if len(args) == 0 {
+			fmt.Fprint(env.Stdout, overview())
+			return exitOK
+		}
+		name, args = args[0], []string{"--help"}
+	case "--version", "-v":
+		name = "version"
+	}
+	cmd, ok := find(name)
+	if !ok {
+		fmt.Fprintf(env.Stderr, "%s: there is no command %q, see: %s help\n", app.Name, name, app.Name)
+		return exitUsage
+	}
+
+	c := &call{Env: env}
+	fs := flag.NewFlagSet(cmd.name, flag.ContinueOnError)
+	fs.BoolVar(&c.json, "json", false, "print JSON")
+	if cmd.caller {
+		fs.StringVar(&c.as, "as", "", "act as this `member`")
+		fs.StringVar(&c.client, "client", "", "`name` of the AI client, for hooks (needs --session)")
+		fs.StringVar(&c.session, "session", "", "session `id` in that client, for hooks (needs --client)")
+	}
+	run := cmd.setup(fs)
+	rest, err := parse(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprint(env.Stdout, commandHelp(cmd, fs))
+		return exitOK
+	}
+	if err == nil {
+		err = c.checkCaller()
+	}
+	if err == nil {
+		err = run(ctx, c, rest)
+	}
+	if c.store != nil {
+		err = errors.Join(err, c.store.Close())
+	}
+	if err == nil {
+		return exitOK
+	}
+	code, kind := classify(err)
+	c.printError(cmd, kind, err)
+	return code
+}
+
+func (c *call) checkCaller() error {
+	if (c.client == "") != (c.session == "") {
+		return usagef("--client and --session belong together")
+	}
+	if c.as != "" && c.client != "" {
+		return usagef("use either --as or --client with --session")
+	}
+	return nil
+}
+
+func classify(err error) (int, string) {
+	var usage *usageError
+	var unknown *identity.UnknownError
+	var rule *store.Error
+	switch {
+	case errors.As(err, &usage):
+		return exitUsage, "usage"
+	case errors.As(err, &unknown):
+		return exitCaller, "unknown_caller"
+	case errors.As(err, &rule):
+		return map[store.Kind]int{
+			store.KindInvalid:   exitUsage,
+			store.KindNotJoined: exitCaller,
+			store.KindNotFound:  exitNotFound,
+			store.KindNameInUse: exitNameInUse,
+			store.KindRefused:   exitRefused,
+			store.KindNewer:     exitNewer,
+		}[rule.Kind], string(rule.Kind)
+	}
+	return exitError, "error"
+}
+
+func (c *call) printError(cmd command, kind string, err error) {
+	if c.json {
+		writeJSON(c.Stderr, map[string]any{"error": map[string]string{"code": kind, "message": err.Error()}})
+		return
+	}
+	fmt.Fprintf(c.Stderr, "%s %s: %s\n", app.Name, cmd.name, display(err.Error()))
+	switch kind {
+	case "usage":
+		fmt.Fprintf(c.Stderr, "Usage: %s %s\n", app.Name, cmd.usage)
+	case "unknown_caller":
+		fmt.Fprintf(c.Stderr, "Say who you are with --as NAME or with %s.\n", app.Env("AS"))
+	case string(store.KindNotJoined):
+		fmt.Fprintf(c.Stderr, "Join first: %s join NAME\n", app.Name)
+	}
+}
+
+// open opens the mailbox on first use.
+func (c *call) open(ctx context.Context) error {
+	if c.store != nil {
+		return nil
+	}
+	var err error
+	if c.home, err = config.Home(c.Getenv); err != nil {
+		return err
+	}
+	if c.config, err = config.Load(c.home); err != nil {
+		return err
+	}
+	c.store, err = store.Open(ctx, c.home, store.Options{
+		Config: c.config,
+		Now:    c.Now,
+		Alive:  func(p store.Process) bool { return proc.Alive(c.Table, p.PID, p.Start) },
+	})
+	return err
+}
+
+func (c *call) resolver() identity.Resolver {
+	return identity.Resolver{Table: c.Table, Getenv: c.Getenv, Parent: c.Parent}
+}
+
+// caller is either a named member or a session.
+type caller struct {
+	name    string
+	session identity.Session
+}
+
+// who applies the order from the design: flags, then the environment variable, then the session of
+// the nearest client process.
+func (c *call) who() (caller, error) {
+	r := c.resolver()
+	switch {
+	case c.as != "":
+		return caller{name: c.as}, nil
+	case c.client != "":
+		return caller{session: r.Explicit(c.client, c.session)}, nil
+	}
+	if name := c.Getenv(app.Env("AS")); name != "" {
+		// The owner may export the variable in a shell profile. AI sessions started from that shell
+		// inherit it and must not write as the owner because of that.
+		_, _, inside := r.Nearest()
+		if name != c.config.Owner || !inside {
+			return caller{name: name}, nil
+		}
+	}
+	s, err := r.Session()
+	return caller{session: s}, err
+}
+
+func key(s identity.Session) store.SessionKey { return store.SessionKey{Client: s.Client, ID: s.ID} }
+
+func process(p proc.Process) store.Process { return store.Process{PID: p.PID, Start: p.Start} }
+
+// member opens the mailbox and returns the member the caller acts as.
+func (c *call) member(ctx context.Context) (store.Member, error) {
+	if err := c.open(ctx); err != nil {
+		return store.Member{}, err
+	}
+	w, err := c.who()
+	if err != nil {
+		return store.Member{}, err
+	}
+	if w.name != "" {
+		return c.store.MemberByName(ctx, w.name)
+	}
+	return c.store.MemberBySession(ctx, key(w.session), process(w.session.Process))
+}
+
+func overview() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `%[1]s is a local mailbox for AI sessions on one machine.
+
+Usage: %[1]s COMMAND [flags]
+
+Commands:
+`, app.Name)
+	for _, cmd := range commands() {
+		fmt.Fprintf(&b, "  %-9s %s\n", cmd.name, cmd.summary)
+	}
+	fmt.Fprintf(&b, `
+%[1]s help COMMAND shows the flags of a command. Every command accepts --json.
+
+Who is calling: --as NAME, then %[2]s, then the AI session the command runs in.
+
+Exit codes:
+  0  success
+  1  unexpected error
+  2  wrong arguments or invalid input
+  3  the caller is not known or has not joined
+  4  no such member, thread or message
+  5  the name belongs to another session
+  6  a rule of the mailbox forbids it
+  7  the database belongs to a newer version of the program
+`, app.Name, app.Env("AS"))
+	return b.String()
+}
+
+func commandHelp(cmd command, fs *flag.FlagSet) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n\nUsage: %s %s\n", cmd.summary, app.Name, cmd.usage)
+	if cmd.details != "" {
+		fmt.Fprintf(&b, "\n%s\n", strings.TrimSpace(cmd.details))
+	}
+	fmt.Fprint(&b, "\nFlags:\n")
+	fs.VisitAll(func(f *flag.Flag) {
+		value, usage := flag.UnquoteUsage(f)
+		fmt.Fprintf(&b, "  %-20s %s\n", strings.TrimSpace("--"+f.Name+" "+value), usage)
+	})
+	return b.String()
+}
