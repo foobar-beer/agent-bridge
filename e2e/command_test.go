@@ -55,17 +55,20 @@ printf '%s\n' "$*" >> "`+woken+`"
 		p.shows("Use it? [y/N]")
 		p.press(answer, "Enter")
 		p.shows(map[string]string{"n": "Nothing was changed.", "y": "This command wakes writer"}[answer])
+		p.prompt()
 	}
 	if _, err := os.Stat(woken); err == nil {
 		t.Fatal("the command ran before there was new mail")
 	}
 
 	start := time.Now()
-	if out := b.ok("send", "--as", "sender", "--thread", "t1", "x"); !strings.Contains(out, "writer was pinged (the command worked).") {
+	if out := b.ok("send", "--as", "sender", "--thread", "t1", "x"); !pinged(out, "writer") {
 		t.Errorf("the sender reads %q", out)
 	}
 	calls(1)
 	t.Logf("woken after %s", time.Since(start))
+	s := &service{box: b}
+	s.settled("writer")
 	if out := codex("inbox"); !strings.Contains(out, "m2") {
 		t.Errorf("the inbox is %q", out)
 	}
@@ -73,8 +76,8 @@ printf '%s\n' "$*" >> "`+woken+`"
 	codex("reply", "2", "Done.")
 
 	// The next sender sits in a sandbox. A watcher outside does it in its place.
-	(&service{box: b}).earlier("writer", 3*time.Minute)
-	if out := b.runAll(0, sandbox(true, bridge, "send", "--as", "sender", "--thread", "t1", "x")).out; !strings.Contains(out, "failed inside a sandbox") {
+	s.earlier("writer", 3*time.Minute)
+	if out := b.runAll(0, sandbox(true, bridge, "send", "--as", "sender", "--thread", "t1", "x")).out; !strings.Contains(out, "failed inside a sandbox") && !strings.Contains(out, "writer is on its way") {
 		t.Errorf("the sender reads %q", out)
 	}
 	calls(1)

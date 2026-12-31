@@ -74,4 +74,5 @@ The rules for the time between two wake-ups are in the [design](design.md#when-a
 
 Reading a message changes the mailbox, so the data directory has to be writable in the sandbox. The error names it when
 it is not. A sandbox can also block the wake-up command, the network or the desktop. Then the next process outside does
-it, see [who sends it](design.md#who-sends-it).
+it, see [who sends it](design.md#who-sends-it). When an AI in a sandbox writes within 5 seconds after a command woke
+the recipient, that process may do it only about 35 seconds later.
