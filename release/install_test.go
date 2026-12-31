@@ -40,7 +40,8 @@ type github struct {
 	*httptest.Server
 	private bool
 	// cut breaks off the download of this file in the middle.
-	cut      string
+	cut string
+	// newest is empty when there is no release or only a pre-release.
 	newest   string
 	releases map[string]map[string][]byte
 
@@ -75,6 +76,7 @@ func (g *github) website(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == "/latest" {
+		// Without a release, or with pre-releases only, the real website shows the list.
 		if g.newest != "" {
 			path = "/tag/" + g.newest
 		} else {
@@ -265,7 +267,13 @@ func (m *machine) gh(loggedIn bool) {
 	m.tool("gh", `echo "gh $*" >>'`+filepath.Dir(m.home)+`/commands'
 `+login+`
 case "$*" in
-"api --hostname github.com repos`+repoPath+`/releases/latest --jq .tag_name") echo `+m.github.newest+` ;;
+"api --hostname github.com repos`+repoPath+`/releases/latest --jq .tag_name")
+	if [ -z "`+m.github.newest+`" ]; then
+		echo '{"message":"Not Found","status":"404"}'
+		echo 'gh: Not Found (HTTP 404)' >&2
+		exit 1
+	fi
+	echo `+m.github.newest+` ;;
 "release download "*)
 	tag=$3 found=1; shift 3
 	while [ $# -gt 0 ]; do
@@ -446,6 +454,7 @@ func TestInstallFromAPrivateRepository(t *testing.T) {
 
 func TestAFailedInstallChangesNothing(t *testing.T) {
 	archive := archiveName("v1.2.3", host)
+	const noRelease = "there is no release yet or only a pre-release, which needs --version"
 	for _, c := range []struct {
 		name, message string
 		args          []string
@@ -471,8 +480,24 @@ func TestAFailedInstallChangesNothing(t *testing.T) {
 			m.env = []string{"GH_TOKEN=" + token}
 		}},
 		{"cut download", "the download of " + archive + " failed", nil, func(m *machine) { m.github.cut = archive }},
-		{"unknown version", "cannot find release v9.9.9", []string{"--version", "v9.9.9"}, func(*machine) {}},
-		{"no release", "there is no release yet", nil, func(m *machine) { m.github.newest = "" }},
+		{"unknown version", "there is no release v9.9.9", []string{"--version", "v9.9.9"}, func(*machine) {}},
+		{"unknown version with gh", "there is no release v9.9.9", []string{"--version", "v9.9.9"}, func(m *machine) {
+			m.github.private = true
+			m.gh(true)
+		}},
+		{"unknown version with a token", "there is no release v9.9.9", []string{"--version", "v9.9.9"}, func(m *machine) {
+			m.github.private = true
+			m.env = []string{"GH_TOKEN=" + token}
+		}},
+		{"no release", noRelease, nil, func(m *machine) { m.github.newest = "" }},
+		{"no release with gh", noRelease, nil, func(m *machine) {
+			m.github.private, m.github.newest = true, ""
+			m.gh(true)
+		}},
+		{"no release with a token", noRelease, nil, func(m *machine) {
+			m.github.private, m.github.newest = true, ""
+			m.env = []string{"GH_TOKEN=" + token}
+		}},
 		{"private without a login", "gh auth login", nil, func(m *machine) { m.github.private = true }},
 		{"unsupported system", "no build for FreeBSD", nil, func(m *machine) { m.uname("FreeBSD", "amd64") }},
 		{"unsupported processor", "no build for riscv64", nil, func(m *machine) { m.uname("Linux", "riscv64") }},

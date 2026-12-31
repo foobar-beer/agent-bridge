@@ -4,12 +4,13 @@ set -eu
 
 name=agent-bridge
 repo=foobar-beer/agent-bridge
+releases=https://github.com/$repo/releases
 
 usage() {
 	cat <<EOF
 Usage: install.sh [--version VERSION] [--dir DIRECTORY]
 
-Installs $name from https://github.com/$repo/releases.
+Installs $name from $releases.
 
   --version VERSION  a release such as v1.2.3 (default: the newest one)
   --dir DIRECTORY    where the program goes (default: ~/.local/bin)
@@ -55,17 +56,24 @@ https() {
 	curl -sSL --proto '=https' --connect-timeout 20 --retry 2 "$@"
 }
 
+missing() {
+	if [ -n "$tag" ]; then
+		echo "there is no release $tag"
+	else
+		echo "there is no release yet or only a pre-release, which needs --version"
+	fi
+}
+
 # from_public downloads without a login. It returns 1 when GitHub answers "not found", which is also
 # the answer for a private repository.
 from_public() {
 	command -v curl >/dev/null || return 1
-	releases=https://github.com/$repo/releases
 	if [ -z "$tag" ]; then
 		answer=$(https -I -o /dev/null -w '%{http_code} %{url_effective}' "$releases/latest") ||
 			die "cannot reach github.com"
 		case $answer in
 		"200 "*/releases/tag/*) tag=${answer##*/} ;;
-		"200 "*) die "there is no release yet, see $releases" ;;
+		"200 "*) die "$(missing), see $releases" ;;
 		"404 "*) return 1 ;;
 		*) die "github.com answered with status ${answer%% *}, try again later" ;;
 		esac
@@ -161,8 +169,10 @@ main() {
 	: >"$tmp/log"
 	from_public || from_gh || from_token || {
 		cat "$tmp/log" >&2
-		die "cannot find release ${tag:-latest} of $repo. If the repository is private, log in with" \
-			"'gh auth login' or set GH_TOKEN to a token that can read it."
+		# GitHub answers "not found" in both cases.
+		die "found nothing to install on $releases. Either $(missing)." \
+			"Or the repository is private and needs a login that can read it:" \
+			"run 'gh auth login' or set GH_TOKEN."
 	}
 	[ -f "$tmp/checksums.txt" ] || die "release $tag has no checksums.txt"
 	[ -f "$tmp/$archive" ] || die "release $tag has no $archive"
