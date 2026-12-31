@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -54,7 +55,7 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 			t.Run(topic.Topic, func(t *testing.T) { runGuide(newBox(t), text.Kind == "say", commands) })
 		}
 	}
-	for _, c := range []string{"join", "leave", "remove", "who", "send", "reply", "inbox", "read", "ack", "thread", "watch", "ui", "export", "version",
+	for _, c := range []string{"join", "leave", "remove", "who", "send", "reply", "inbox", "read", "ack", "thread", "watch", "ui", "export", "import", "version",
 		"wake propose", "wake set", "wake test", "wake show", "wake off"} {
 		if !used[c] {
 			t.Errorf("the guide does not use %s any more or the test does not find it", c)
@@ -85,6 +86,9 @@ func runGuide(b box, agent bool, commands []string) {
 		case "watch":
 			b.watch(bridge, words[1:]...).expect(startup, 1, 2)
 		default:
+			if words[1] == "import" {
+				b.oldChat(filepath.Join(filepath.Dir(b.home), ".ai-chat"))
+			}
 			args := []string{"sh", "-c", "cd " + b.t.TempDir() + " && " + line}
 			if agent {
 				args = inClaude("c1", args...)

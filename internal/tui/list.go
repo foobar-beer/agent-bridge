@@ -26,9 +26,9 @@ func rank(t store.ThreadStatus) int {
 }
 
 // unseen counts what agents wrote among themselves since the owner looked. It is weaker than unread,
-// because nobody wrote to the owner.
+// because nobody wrote to the owner. An imported conversation is no news.
 func (m *model) unseen(t store.ThreadStatus) int {
-	if t.Joined || t.Unread > 0 {
+	if t.Joined || t.Unread > 0 || !slices.ContainsFunc(t.Participants, func(name string) bool { return !store.Imported(name) }) {
 		return 0
 	}
 	return max(0, t.MessageCount-m.looked[t.ID])

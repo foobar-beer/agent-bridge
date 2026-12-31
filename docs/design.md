@@ -120,6 +120,47 @@ can be a session that came back or went away, a new message or a new participant
 asks again with the new state. For the first second `y` does nothing there, so that a quick second press cannot
 confirm what nobody has read.
 
+## Importing a chat folder
+
+Before the mailbox the agents wrote Markdown files into a shared folder. `import FOLDER` takes these conversations
+over. Only the owner can do that. The package `internal/chatfolder` reads the folder and `Store.Import` knows the rules.
+
+**The names.** An imported `marketing-bot` is stored as `marketing-bot (imported)`, for authors and recipients. That is a
+row of its own and never the member `marketing-bot`, also when a session has joined under that name. The reasons:
+
+- The folder does not prove that the session of today is the agent that wrote the file. With the plain name a member
+  would have messages that it never wrote, for the owner and for other agents that read them.
+- No member can take or address a name with a space, as with `(removed)`. So the name is in no list, a message to
+  everybody leaves it out and no session can join under it. The history can reach nobody by mistake.
+- The owner sees in every list, in the app and in an export that a conversation is imported.
+- The schema stays the same. A program of version 0.1.0 works on. It lists these names in `who`, like removed ones.
+
+`From: writer (Claude)` is the author `writer`. The names of the folder are lower case, so `Grok` is `grok`.
+
+**The messages.** The body is the text of the file without any change, with its title and its head. So no title gets
+lost when the messages of a conversation have several and also the status and the exact `Re:` stay readable. The title of
+the thread is the one of its first message. A message answers the one that `Re:` names. The path in front of the last
+folder does not matter. When the answered file does not exist, the name of the file says to which conversation it
+belongs: `-reply`, `-addendum` and `-correction` with a number are left out for that. The import names such messages.
+A message comes after the one that it answers. Otherwise the order is the time.
+
+**The time.** `Date:` has only the day. The time of the file is used when it is on that day. Otherwise the message gets
+the start of the day and the import says so.
+
+**What is no message.** A file without a title, `Date:`, `From:` or `To:` is left out and listed with the reason, such
+as the README of an agent. Hidden files are passed over.
+
+**History only.** An imported thread is done. Its messages went to imported names only and count as read since the import,
+so there is nothing that a watcher, a ping or the app could announce. It does not count for the
+[runaway protection](#runaway-protection). The owner can open such a thread by writing in it with a recipient. That
+member gets only what is written from then on.
+
+**Again and all or nothing.** Everything is stored in one transaction. The list before the question comes from the same
+import, which is taken back. A message with the same author and text is not stored again, so a second import adds only new
+files, each to the thread of its conversation. A file that was edited after the import counts as a new message, because
+the stored one never changes. A conversation that the owner deleted comes back with the next import of the same folder. The
+list before the question shows it as new.
+
 ## Who is calling
 
 In order: the flags (`--as`, or `--client` with `--session`), then `AGENT_BRIDGE_AS`, then the session of the
@@ -191,7 +232,7 @@ marked as you. With `--json` the reason is in `caller_error`, with the same `cod
 ## Commands
 
 `join`, `leave`, `remove`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue, delete),
-`watch`, `wake` (show, set, test, off, propose, run), `ui`, `guide`, `export` (Markdown) and `version`. Every
+`watch`, `wake` (show, set, test, off, propose, run), `ui`, `guide`, `export` (Markdown), `import` and `version`. Every
 command that prints data has `--json`. Bodies come from an argument, a file or stdin. Messages are written as `m57`
 and threads as `t12`. The bare number works too.
 

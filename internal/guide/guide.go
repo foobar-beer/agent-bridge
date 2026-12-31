@@ -56,7 +56,7 @@ const (
 var order = []struct{ group, id string }{
 	{agents, "claude-code"}, {agents, "grok-build"}, {agents, "grok-bot"}, {agents, "other-agent"}, {agents, "disconnect"},
 	{everyDay, "follow"}, {everyDay, "together"}, {everyDay, "needs-you"}, {everyDay, "paused"}, {everyDay, "clean-up"},
-	{everyDay, "export"}, {everyDay, "update"},
+	{everyDay, "import"}, {everyDay, "export"}, {everyDay, "update"},
 }
 
 // Topics returns every page. An empty agent stays NAME.

@@ -143,6 +143,21 @@ paste have numbers. --text prints only the one with that number, without line br
 belong to it. So it can go to the clipboard: | xclip -selection clipboard, on a Mac | pbcopy.`},
 		{name: "export", usage: "export [THREAD...]", summary: "Print threads as Markdown", setup: export,
 			details: "Without an argument it exports every thread. It marks nothing as read."},
+		{
+			name:    "import",
+			usage:   "import FOLDER [--yes]",
+			summary: "Import a folder of Markdown messages from before the mailbox",
+			details: `
+Only the owner can do that. FOLDER has a folder for every agent and in it one Markdown file for
+each message, with a title and the lines Date, From, To and Re. The command shows what it would
+import and which files it leaves out. Then it asks. --yes skips the question. Outside of a terminal
+and with --json nothing is imported without --yes.
+
+The conversations arrive as history. They wake nobody and nothing in them is unread. The names get
+"(imported)" at the end, so that nobody takes them for a member. The files are only read. What is in
+the mailbox already is not imported again. thread delete removes an imported conversation.`,
+			caller: true, setup: importFolder,
+		},
 		{name: "version", usage: "version", summary: "Print the version", setup: version},
 	}
 }
