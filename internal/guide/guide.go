@@ -14,20 +14,22 @@ import (
 )
 
 // The pages are Markdown with a few rules. A paragraph is one line. A fenced block is a text to copy
-// and says what it is: sh is a command for the owner's terminal, say is for the chat of an agent and
-// claude is a command of Claude Code. A line such as @not-found takes in another page. NAME is the agent
-// that the page is about, OWNER is the owner and OTHER is another agent, which only the reader knows.
+// and says what it is: sh is a command for the owner's terminal, say is for the chat of an agent, claude
+// is a command of Claude Code and file is for a file that the text before names. A line such as @not-found takes in another page. NAME is the agent
+// that the page is about, OWNER is the owner, MAILBOX is the data directory and OTHER is another agent,
+// which only the reader knows.
 //
 //go:embed pages/*.md
 var pages embed.FS
 
 // The placeholders that a page can contain.
 const (
-	Name  = "NAME"
-	owner = "OWNER"
+	Name    = "NAME"
+	owner   = "OWNER"
+	mailbox = "MAILBOX"
 )
 
-var placeholder = regexp.MustCompile(`\b(` + Name + `|` + owner + `)\b`)
+var placeholder = regexp.MustCompile(`\b(` + Name + `|` + owner + `|` + mailbox + `)\b`)
 
 // Topic is one page.
 type Topic struct {
@@ -40,7 +42,7 @@ type Topic struct {
 // part is a paragraph, a heading or a text to copy. Only the last one has a kind.
 type part struct{ kind, body string }
 
-// Copy is a text that the owner pastes or runs. Kind is sh, say or claude.
+// Copy is a text that the owner pastes or runs. Kind is sh, say, claude or file.
 type Copy struct {
 	Number int    `json:"number"`
 	Kind   string `json:"kind"`
@@ -54,13 +56,13 @@ const (
 )
 
 var order = []struct{ group, id string }{
-	{agents, "claude-code"}, {agents, "grok-build"}, {agents, "grok-bot"}, {agents, "other-agent"}, {agents, "disconnect"},
+	{agents, "claude-code"}, {agents, "grok-build"}, {agents, "grok-bot"}, {agents, "codex"}, {agents, "other-agent"}, {agents, "disconnect"},
 	{everyDay, "follow"}, {everyDay, "together"}, {everyDay, "needs-you"}, {everyDay, "paused"}, {everyDay, "clean-up"},
 	{everyDay, "export"}, {everyDay, "update"},
 }
 
-// Topics returns every page. An empty agent stays NAME.
-func Topics(agent, ownerName string) []Topic {
+// Topics returns every page. An empty agent stays NAME. home is the data directory.
+func Topics(agent, ownerName, home string) []Topic {
 	if agent == "" {
 		agent = Name
 	}
@@ -68,8 +70,11 @@ func Topics(agent, ownerName string) []Topic {
 	for _, o := range order {
 		t := Topic{ID: o.id, Group: o.group}
 		source := placeholder.ReplaceAllStringFunc(page(o.id), func(s string) string {
-			if s == owner {
+			switch s {
+			case owner:
 				return ownerName
+			case mailbox:
+				return home
 			}
 			return agent
 		})

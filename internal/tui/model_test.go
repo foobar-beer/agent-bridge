@@ -31,6 +31,8 @@ type screen struct {
 	held []tea.Cmd
 	// pinged holds the members of every request for pings.
 	pinged []string
+	// looks holds every report about the focus.
+	looks []bool
 }
 
 func newScreen(t *testing.T) *screen {
@@ -77,7 +79,8 @@ func (s *screen) start() *screen {
 			s.check(err)
 			return list
 		},
-		CatchUp: func(context.Context) {}}, drafts)
+		CatchUp: func(context.Context) {},
+		Look:    func(_ context.Context, looks bool) error { s.looks = append(s.looks, looks); return nil }}, drafts)
 	s.model.tick = func() tea.Cmd { return nil }
 	s.quit = false
 	s.do(s.model.Init())
@@ -327,6 +330,8 @@ func TestOnlyWhatWasShownIsRead(t *testing.T) {
 	s.press("?")
 	s.send(tea.FocusMsg{})
 	s.same("unread under the help", s.unread(), []int64{1})
+	// There is no notification while the app has the focus.
+	s.same("reports about the focus", s.looks, []bool{false, true})
 	s.press("esc")
 	s.same("unread after it was shown", s.unread(), []int64{})
 	s.press("esc")
@@ -549,15 +554,16 @@ func TestTheAppPingsAlsoWhenTheOwnerQuits(t *testing.T) {
 	s.post("alpha", store.SendRequest{To: []string{"beta"}, Title: "Talk", Body: "x"})
 	method := wake.Method{Type: wake.Webhook, URL: "https://example.com/hook", Secret: "secret"}
 	s.start()
-	s.check(s.agents.SetPing(t.Context(), s.me, "beta", method, ""))
+	_, err := s.agents.SetPing(t.Context(), s.me, "beta", method, wake.Method{})
+	s.check(err)
 	beta, err := s.agents.MemberByName(t.Context(), "beta")
 	s.check(err)
-	_, _, err = s.agents.ProposePing(t.Context(), beta, "https://example.com/new")
+	_, _, _, err = s.agents.ProposePing(t.Context(), beta, wake.Method{Type: wake.Webhook, URL: "https://example.com/new"})
 	s.check(err)
 	s.do(s.loadMembers())
 	s.shows("A ping waits for you, m shows it")
 	s.press("m")
-	s.shows("ping", "beta proposed a wake URL", "agent-bridge wake set beta --as owner")
+	s.shows("ping", "beta proposed how to wake it", "agent-bridge wake set beta --as owner")
 	s.press("ctrl+a")
 	s.shows("Away, but kept because a ping still wakes them: beta.")
 	s.press("down", "ctrl+x")
@@ -1090,11 +1096,11 @@ func TestTheHelp(t *testing.T) {
 
 	// A page scrolls. A digit copies the text with that number as it is, without the line breaks of the
 	// screen.
-	s.press("g", "down", "down", "down", "enter")
+	s.press("g", "down", "down", "down", "down", "enter")
 	s.shows("Connect another agent")
 	s.press("9")
 	s.same("copied without such a text", copied, "")
-	s.press("esc", "up", "enter")
+	s.press("esc", "up", "up", "enter")
 	s.shows("Connect Grok Bot", "more lines below", "Paste this text", "[1] You share", "1 to 9 copy a text")
 	s.press("1")
 	s.shows("Copied. Not there? agent-bridge guide grok-bot --text 1")

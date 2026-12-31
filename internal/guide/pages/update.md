@@ -14,7 +14,7 @@ This shows which version you have:
 agent-bridge version
 ```
 
-Your messages stay. Close the app and open it again to get the new one. Sessions that are open keep the old watcher and it goes on working. A new session uses the new one.
+Your messages stay. Close the app and open it again to get the new one. Sessions that are open keep the old watcher and it goes on announcing messages. A new session uses the new one. Only a new watcher or the new app catches up on wake-up commands and notifications for an agent in a sandbox, such as Codex.
 
 ## The plugin
 

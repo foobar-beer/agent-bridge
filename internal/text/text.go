@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/foobar-beer/agent-bridge/internal/store"
 )
 
@@ -45,7 +47,7 @@ func Watcher(m store.MemberStatus) string {
 func PingNotice(m store.MemberStatus) (notice string, todo bool) {
 	switch {
 	case m.PingProposed:
-		return m.Name + " proposed a wake URL. It is not used before the owner confirms it.", true
+		return m.Name + " proposed how to wake it. That is not used before the owner confirms it.", true
 	case m.Ping == store.PingStopped && m.Presence == store.NoSession:
 		return "The ping of " + m.Name + " is stopped, because no session has the name now.", false
 	case m.Ping == store.PingStopped:
@@ -79,6 +81,28 @@ func Ping(p store.Ping) string {
 		s += " The next try is possible from " + at + "."
 	}
 	return s
+}
+
+// OwnerNotice tells the owner on the desktop about a thread. The title is the only part that an agent
+// chooses. It stands in the summary, which a desktop shows as plain text.
+func OwnerNotice(n store.OwnerNotice) (summary, body string) {
+	title := `"` + ansi.Truncate(Clean(n.Title), 80, "…") + `"`
+	body = fmt.Sprintf("t%d with %s", n.ThreadID, strings.Join(n.Others, ", "))
+	switch {
+	case n.NeedsOwner:
+		summary = n.From + " needs you in " + title
+	case n.Paused:
+		return "Paused: " + title, body + " got too many messages without you. Nobody is woken there until you continue it."
+	default:
+		summary = n.From + " wrote to you in " + title
+	}
+	if n.Unread > 0 {
+		body += ", " + Count(n.Unread, "unread message")
+	}
+	if n.Paused {
+		body += ", paused"
+	}
+	return summary, body
 }
 
 // Client is the name of the client in a list.
@@ -131,10 +155,10 @@ func Leaving(m store.RemovedMember) string {
 		s += ", " + Count(m.Unread, "unread message")
 	}
 	if m.Ping != store.PingOff {
-		s += ", its ping is deleted with the URL and the secret"
+		s += ", its ping is deleted for good"
 	}
 	if m.PingProposed {
-		s += ", its proposed wake URL is deleted"
+		s += ", its proposal for a ping is deleted"
 	}
 	return s
 }

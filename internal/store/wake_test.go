@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -19,20 +20,24 @@ import (
 
 var hook = wake.Method{Type: wake.Webhook, URL: "https://example.com/hook/half", Secret: "other-half"}
 
+func webhook(url string) wake.Method { return wake.Method{Type: wake.Webhook, URL: url} }
+
+func second(_ wake.Method, err error) error { return err }
+
 func (w *world) setPing(name string) {
 	w.Helper()
-	w.check(w.SetPing(w.Context(), w.owner, name, hook, ""))
+	w.check(second(w.SetPing(w.Context(), w.owner, name, hook, wake.Method{})))
 }
 
 // claim returns who gets a ping and how long it has to wait, or an empty text.
 func (w *world) claim(by string) string {
 	w.Helper()
-	job, err := w.ClaimPing(w.Context(), by)
+	job, err := w.ClaimPing(w.Context(), by, PingAhead)
 	w.check(err)
 	if job == nil {
 		return ""
 	}
-	if job.Method != hook {
+	if !reflect.DeepEqual(job.Method, hook) {
 		w.Errorf("the method is %#v", job.Method)
 	}
 	return fmt.Sprint(job.Member, " ", job.Wait)
@@ -41,7 +46,7 @@ func (w *world) claim(by string) string {
 // due is claim for a check that must not leave the ping taken.
 func (w *world) due() bool {
 	w.Helper()
-	due, err := w.PingsDue(w.Context())
+	due, err := w.PingsDue(w.Context(), PingAhead)
 	w.check(err)
 	return len(due) > 0
 }
@@ -84,16 +89,16 @@ func TestAPingIsOffUntilTheOwnerSetsIt(t *testing.T) {
 		t.Errorf("there is a directory for pings: %v", err)
 	}
 
-	w.refused(KindRefused, w.SetPing(ctx, b, "beta", hook, ""))
+	w.refused(KindRefused, second(w.SetPing(ctx, b, "beta", hook, wake.Method{})))
 	_, err := w.PingInfos(ctx, b)
 	w.refused(KindRefused, err)
 	_, err = w.PingMethod(ctx, b, "beta")
 	w.refused(KindRefused, err)
 	_, err = w.DropPing(ctx, b, "beta")
 	w.refused(KindRefused, err)
-	w.refused(KindNotFound, w.SetPing(ctx, w.owner, "nobody", hook, ""))
-	w.refused(KindRefused, w.SetPing(ctx, w.owner, "owner", hook, ""))
-	w.refused(KindInvalid, w.SetPing(ctx, w.owner, "beta", wake.Method{Type: wake.Webhook, URL: "http://example.com/half", Secret: "x"}, ""))
+	w.refused(KindNotFound, second(w.SetPing(ctx, w.owner, "nobody", hook, wake.Method{})))
+	w.refused(KindRefused, second(w.SetPing(ctx, w.owner, "owner", hook, wake.Method{})))
+	w.refused(KindInvalid, second(w.SetPing(ctx, w.owner, "beta", wake.Method{Type: wake.Webhook, URL: "http://example.com/half", Secret: "x"}, wake.Method{})))
 
 	// The message from before does not cost a ping, the next one does.
 	w.setPing("beta")
@@ -161,6 +166,10 @@ func TestOnePingUntilTheMemberLooks(t *testing.T) {
 	w.look(b)
 	w.post(a, 1)
 	w.same("told", w.told("beta", w.clock), PingScheduled)
+	// A watcher looks again soon, so its process does not wait for that one.
+	job, err := w.ClaimPing(w.Context(), "watcher", 0)
+	w.check(err)
+	w.same("nothing is due now", job == nil, true)
 	w.same("first process", w.claim("first"), "beta 1m40s")
 	w.same("second process", w.claim("second"), "")
 	w.clock = w.clock.Add(100 * time.Second)
@@ -194,6 +203,35 @@ func TestOnePingUntilTheMemberLooks(t *testing.T) {
 		w.post(a, 1)
 		w.pinged("beta")
 	}
+}
+
+// A command costs no paid request, so two of them only have to join the messages that arrive together.
+func TestACommandMayFollowSoon(t *testing.T) {
+	w := newWorld(t, nil)
+	a, b := w.join("alpha"), w.join("beta")
+	w.check(second(w.SetPing(w.Context(), w.owner, "beta", wake.Method{Type: wake.Command, Args: []string{"/bin/true"}}, wake.Method{})))
+	next := func() string {
+		t.Helper()
+		job, err := w.ClaimPing(w.Context(), "p", PingAhead)
+		w.check(err)
+		if job == nil {
+			return ""
+		}
+		return job.Wait.String()
+	}
+	w.start(a, "beta")
+	w.same("the first", next(), "0s")
+	w.finish("p", "beta", wake.Accepted)
+	w.clock = w.clock.Add(time.Minute)
+	w.post(a, 1)
+	w.same("without a look", next(), "")
+	w.look(b)
+	w.post(a, 1)
+	w.same("a minute later", next(), "0s")
+	w.finish("p", "beta", wake.Accepted)
+	w.look(b)
+	w.post(a, 1)
+	w.same("at once", next(), "5s")
 }
 
 func TestAPauseHoldsBackPingsToo(t *testing.T) {
@@ -251,7 +289,7 @@ func TestOneOfManyProcessesPings(t *testing.T) {
 	for i := range 8 {
 		s := w.open(config.Default())
 		wg.Go(func() {
-			if job, err := s.ClaimPing(context.Background(), fmt.Sprint(i)); err != nil {
+			if job, err := s.ClaimPing(context.Background(), fmt.Sprint(i), PingAhead); err != nil {
 				t.Error(err)
 			} else if job != nil {
 				jobs <- fmt.Sprint(i)
@@ -286,9 +324,9 @@ func TestAFailedPingIsTriedAgain(t *testing.T) {
 		w.same("told", w.told("beta", w.clock), PingFailed)
 	}
 	attempt(wake.Unreachable)
-	w.clock = w.clock.Add(15 * time.Second)
+	w.clock = w.clock.Add(2 * time.Second)
 	attempt(wake.Unreachable)
-	w.clock = w.clock.Add(15 * time.Second)
+	w.clock = w.clock.Add(2 * time.Second)
 	attempt(wake.Refused)
 	w.same("after an error", w.claim("p"), "beta 1m0s")
 	w.clock = w.clock.Add(time.Minute)
@@ -358,7 +396,7 @@ func TestAFileThatOthersCanReadIsNotUsed(t *testing.T) {
 
 func (w *world) propose(m Member, url string) {
 	w.Helper()
-	stored, _, err := w.ProposePing(w.Context(), m, url)
+	_, stored, _, err := w.ProposePing(w.Context(), m, webhook(url))
 	w.check(err)
 	w.same("stored", stored, true)
 }
@@ -393,28 +431,28 @@ func TestAProposalNeedsTheOwner(t *testing.T) {
 	w.refused(KindRefused, err)
 	_, err = w.ProposedPing(ctx, b, "beta")
 	w.refused(KindRefused, err)
-	_, _, err = w.ProposePing(ctx, w.owner, hook.URL)
+	_, _, _, err = w.ProposePing(ctx, w.owner, webhook(hook.URL))
 	w.refused(KindRefused, err)
-	_, _, err = w.ProposePing(ctx, b, "http://example.com/half")
+	_, _, _, err = w.ProposePing(ctx, b, webhook("http://example.com/half"))
 	w.refused(KindInvalid, err)
 
 	confirm := func(address string) {
 		t.Helper()
-		url, err := w.ProposedPing(ctx, w.owner, "beta")
+		proposed, err := w.ProposedPing(ctx, w.owner, "beta")
 		w.check(err)
-		w.same("proposed", url, address)
-		w.check(w.SetPing(ctx, w.owner, "beta", wake.Method{Type: wake.Webhook, URL: url, Secret: "x"}, url))
+		w.same("proposed", proposed, webhook(address))
+		w.check(second(w.SetPing(ctx, w.owner, "beta", wake.Method{Type: wake.Webhook, URL: address, Secret: "x"}, proposed)))
 	}
 	confirm("https://example.com/hook/half-of-beta")
 	w.same("status", w.status("beta"), "active false")
 	w.post(a, 1)
-	job, err := w.ClaimPing(ctx, "p")
+	job, err := w.ClaimPing(ctx, "p", PingAhead)
 	w.check(err)
 	w.same("URL", job.Method.URL, "https://example.com/hook/half-of-beta")
 	w.finish("p", "beta", wake.Accepted)
 
 	// The same URL again is no news. Another one leaves the ping as it is until the owner confirms it.
-	stored, _, err := w.ProposePing(ctx, b, job.Method.URL)
+	_, stored, _, err := w.ProposePing(ctx, b, webhook(job.Method.URL))
 	w.check(err)
 	w.same("stored", stored, false)
 	w.propose(b, "https://example.com/new")
@@ -425,7 +463,7 @@ func TestAProposalNeedsTheOwner(t *testing.T) {
 
 	// A proposal that comes while the owner types the secret for the one before is not lost.
 	w.propose(b, "https://example.com/newer")
-	w.check(w.SetPing(ctx, w.owner, "beta", hook, "https://example.com/new"))
+	w.check(second(w.SetPing(ctx, w.owner, "beta", hook, webhook("https://example.com/new"))))
 	w.same("status", w.status("beta"), "active true")
 	confirm("https://example.com/newer")
 	dropped, err := w.DropPing(ctx, w.owner, "beta")
@@ -487,7 +525,7 @@ func TestABrokenPingLeavesTheOthersAlone(t *testing.T) {
 	w.finish("p", "delta", wake.Refused)
 	w.pinged("gamma")
 	w.same("delta later", w.claim("p"), "delta 1m0s")
-	job, err := w.ClaimPing(w.Context(), "p", "delta")
+	job, err := w.ClaimPing(w.Context(), "p", PingAhead, "delta")
 	w.check(err)
 	w.same("job without delta", job == nil, true)
 }
@@ -553,8 +591,8 @@ func TestAPingNeedsASessionToWake(t *testing.T) {
 	a := w.join("alpha")
 	_, err := w.Join(ctx, JoinRequest{Name: "beta"})
 	w.check(err)
-	w.refused(KindRefused, w.SetPing(ctx, w.owner, "beta", hook, ""))
-	_, _, err = w.ProposePing(ctx, w.get("beta"), hook.URL)
+	w.refused(KindRefused, second(w.SetPing(ctx, w.owner, "beta", hook, wake.Method{})))
+	_, _, _, err = w.ProposePing(ctx, w.get("beta"), webhook(hook.URL))
 	w.refused(KindRefused, err)
 	w.start(a, "beta")
 	w.same("due without a session", w.due(), false)
@@ -572,10 +610,48 @@ func TestAPingNeedsASessionToWake(t *testing.T) {
 	w.start(a, "gamma")
 	w.pinged("gamma")
 	w.check(w.Leave(ctx, away))
-	w.refused(KindRefused, w.SetPing(ctx, w.owner, "gamma", hook, ""))
+	w.refused(KindRefused, second(w.SetPing(ctx, w.owner, "gamma", hook, wake.Method{})))
 	_, err = w.PingMethod(ctx, w.owner, "gamma")
 	w.refused(KindRefused, err)
 	w.same("after leave", w.status("gamma"), "stopped false")
 	w.joinAt("gamma", 8, false)
 	w.same("the same session again", w.status("gamma"), "active false")
+}
+
+// The first program with pings knows no commands. While one still runs, it writes the file of a ping back
+// without what it does not know.
+func TestAnOlderProgramKeepsAProposedCommand(t *testing.T) {
+	w := newWorld(t, nil)
+	b := w.join("beta")
+	w.setPing("beta")
+	command := wake.Method{Type: wake.Command, Args: []string{"queue-tool", "hello"}}
+	_, _, _, err := w.ProposePing(w.Context(), b, command)
+	w.check(err)
+	raw, err := os.ReadFile(w.wakePath("beta"))
+	w.check(err)
+	if strings.Contains(string(raw), "queue-tool") {
+		t.Errorf("an older program reads and loses the command: %s", raw)
+	}
+	proposed := func() wake.Method {
+		t.Helper()
+		m, err := w.ProposedPing(w.Context(), w.owner, "beta")
+		w.check(err)
+		return m
+	}
+	w.same("proposed", proposed(), command)
+
+	// The next proposal takes its place, also when it is a URL.
+	w.propose(b, "https://example.com/other")
+	w.same("proposed after that", proposed().Type, wake.Webhook)
+
+	v, err := w.loadWake("beta")
+	w.check(err)
+	v.Proposal = &proposal{Session: v.Session}
+	w.check(w.saveWake("beta", v))
+	_, err = w.ProposedPing(w.Context(), w.owner, "beta")
+	w.refused(KindInvalid, err)
+	dropped, err := w.DropPing(w.Context(), w.owner, "beta")
+	w.check(err)
+	w.same("dropped", dropped, true)
+	w.same("after switching off", proposed(), wake.Method{})
 }

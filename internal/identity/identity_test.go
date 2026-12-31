@@ -40,7 +40,7 @@ func TestRecognise(t *testing.T) {
 		{proc.Process{Name: "claude-desktop"}, ""},
 		{proc.Process{Name: "zsh", Path: "/usr/bin/zsh"}, ""},
 	} {
-		if got, _ := recognise(c.p); got.Name != c.want {
+		if got, _ := (Resolver{}).recognise(c.p); got.Name != c.want {
 			t.Errorf("%+v is recognised as %q, want %q", c.p, got.Name, c.want)
 		}
 	}

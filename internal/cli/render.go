@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/foobar-beer/agent-bridge/internal/store"
 	"github.com/foobar-beer/agent-bridge/internal/text"
+	"github.com/foobar-beer/agent-bridge/internal/wake"
 )
 
 // trustNotice goes with every body, because a reader may be a model that follows instructions.
@@ -46,15 +46,8 @@ func writeJSON(w io.Writer, v any) error {
 	return err
 }
 
-var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:-]+$`)
-
 // quote writes a value the way a POSIX shell reads it back.
-func quote(s string) string {
-	if plainWord.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
+func quote(s string) string { return wake.Quote([]string{s}) }
 
 func clock(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
 
@@ -108,6 +101,10 @@ func printPings(w io.Writer, list []store.PingInfo) {
 	rows := [][]string{{"NAME", "PING", "GOES TO", "LAST PING", "RESULT"}}
 	for _, p := range list {
 		state, target, last, result := string(p.Status), p.Target, "", []string{}
+		// A command is too long for the table and stands below it.
+		if p.Type == wake.Command {
+			target = "a command"
+		}
 		switch {
 		case p.Error != "":
 			state = "cannot be used"
@@ -120,9 +117,9 @@ func printPings(w io.Writer, list []store.PingInfo) {
 		if p.Proposed != "" {
 			waits := "waits for your confirmation"
 			if p.Status == store.PingActive {
-				state += ", a new URL " + waits
-			} else {
-				state, target = waits, p.Proposed
+				state += ", a new one " + waits
+			} else if state, target = waits, p.Proposed; p.ProposedType == wake.Command {
+				target = "a command"
 			}
 		}
 		if p.Auth == "bearer" {
@@ -144,6 +141,14 @@ func printPings(w io.Writer, list []store.PingInfo) {
 		rows = append(rows, []string{p.Member, state, target, last, strings.Join(result, ", ")})
 	}
 	table(w, rows)
+	for _, p := range list {
+		if p.Type == wake.Command && p.Status == store.PingActive {
+			fmt.Fprintf(w, "%s is woken with: %s\n", p.Member, p.Target)
+		}
+		if p.ProposedType == wake.Command {
+			fmt.Fprintf(w, "%s proposes this command: %s\n", p.Member, p.Proposed)
+		}
+	}
 }
 
 // printRemoval says what a removal takes away or took away.

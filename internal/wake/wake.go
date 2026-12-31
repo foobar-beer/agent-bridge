@@ -1,19 +1,30 @@
 // Package wake reaches a member that has no watcher. It knows how to wake and nothing about when: the
-// rules for that are in package store. A webhook is the only kind so far. Another kind adds a type, its
-// fields in Method and a case in the functions of Method.
+// rules for that are in package store. Another kind adds a type, its fields in Method and a case in the
+// functions of Method.
 package wake
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"path/filepath"
+	"slices"
+	"time"
 )
 
 // Type is a way to wake a member. The values are stored and part of the JSON output.
 type Type string
 
-// Webhook sends an HTTPS request to an address of the member.
-const Webhook Type = "webhook"
+const (
+	// Webhook sends an HTTPS request to an address of the member.
+	Webhook Type = "webhook"
+	// Command starts a program on this machine.
+	Command Type = "command"
+)
+
+// Timeout is how long one wake-up may take.
+const Timeout = 10 * time.Second
 
 // Method is how one member is woken. It contains a secret, so it is never printed as a whole.
 type Method struct {
@@ -23,6 +34,22 @@ type Method struct {
 	Secret string `json:"secret,omitempty"`
 	// Bearer sends the secret itself. Otherwise the request is signed and the secret stays here.
 	Bearer bool `json:"bearer,omitempty"`
+	// Args and Path belong to a command. Path is the PATH of the owner, so it does not matter who starts it.
+	Args []string `json:"args,omitempty"`
+	Path string   `json:"path,omitempty"`
+}
+
+// Same says that two methods wake the same way. The secret, how it is used and the PATH do not matter.
+func (m Method) Same(o Method) bool {
+	if len(m.Args) > 0 && len(o.Args) > 0 {
+		// A member proposes codex, the owner confirms the program that it is, such as /usr/bin/codex.
+		a, b := m.Args[0], o.Args[0]
+		if a != b && (filepath.Base(a) != filepath.Base(b) || filepath.IsAbs(a) && filepath.IsAbs(b)) {
+			return false
+		}
+		return m.Type == o.Type && slices.Equal(m.Args[1:], o.Args[1:])
+	}
+	return m.Type == o.Type && m.URL == o.URL && len(m.Args) == len(o.Args)
 }
 
 // String and GoString keep the secret out of every formatted text, also by accident.
@@ -36,15 +63,19 @@ func (m Method) Check() error {
 	switch m.Type {
 	case Webhook:
 		return m.checkWebhook()
+	case Command:
+		return m.checkCommand()
 	}
 	return fmt.Errorf("this version does not know the wake-up type %q", m.Type)
 }
 
-// Target names what is called, without the part that has to stay secret.
+// Target names what is called, without the part that has to stay secret. A command is shown as a whole.
 func (m Method) Target() string {
 	switch m.Type {
 	case Webhook:
 		return m.shortURL()
+	case Command:
+		return Quote(m.Args)
 	}
 	return "unknown"
 }
@@ -80,10 +111,13 @@ func (r Result) Denied() bool {
 	return r.Status == http.StatusUnauthorized || r.Status == http.StatusForbidden
 }
 
-// Do wakes the member once.
-func (m Method) Do(ctx context.Context) Result {
+// Do wakes the member once. The output of a command goes to out, or nowhere without one.
+func (m Method) Do(ctx context.Context, out io.Writer) Result {
 	if err := m.Check(); err != nil {
 		return Result{Outcome: Unreachable, Detail: err.Error()}
+	}
+	if m.Type == Command {
+		return m.start(ctx, out)
 	}
 	return m.post(ctx)
 }

@@ -51,7 +51,7 @@ type MemberStatus struct {
 	Watcher Presence `json:"watcher"`
 	// Ping says whether the member is pinged when it has no watcher.
 	Ping PingStatus `json:"ping"`
-	// PingProposed says that the member proposed a wake URL and waits for the owner.
+	// PingProposed says that the member proposed how to wake it and waits for the owner.
 	PingProposed bool `json:"ping_proposed"`
 	Unread       int  `json:"unread"`
 }
@@ -323,7 +323,7 @@ func (s *Store) Members(ctx context.Context) ([]MemberStatus, error) {
 		if slices.Contains(pings, r.status.Name) {
 			if v, err := s.loadWake(r.status.Name); err == nil {
 				session := SessionKey{r.status.Client, r.status.Session}
-				r.status.Ping, r.status.PingProposed = v.status(session), v.proposed(session) != ""
+				r.status.Ping, r.status.PingProposed = v.status(session), v.proposed(session).Type != ""
 			}
 		}
 		list = append(list, r.status)

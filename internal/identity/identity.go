@@ -3,6 +3,7 @@ package identity
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/foobar-beer/agent-bridge/internal/proc"
 )
@@ -35,16 +36,20 @@ type Resolver struct {
 	Getenv func(string) string
 	// Parent is the PID where the search starts, the parent of this program.
 	Parent int
+	// Extra are the clients that the owner added. They go before the known ones.
+	Extra []Client
 }
+
+func (r Resolver) clients() []Client { return slices.Concat(r.Extra, Known) }
 
 // Nearest returns the closest ancestor that is a known client.
 func (r Resolver) Nearest() (Client, proc.Process, bool) {
-	return nearest(r.Table.Ancestry(r.Parent))
+	return r.nearest(r.Table.Ancestry(r.Parent))
 }
 
-func nearest(chain []proc.Process) (Client, proc.Process, bool) {
+func (r Resolver) nearest(chain []proc.Process) (Client, proc.Process, bool) {
 	for _, p := range chain {
-		if c, ok := recognise(p); ok {
+		if c, ok := r.recognise(p); ok {
 			return c, p, true
 		}
 	}
@@ -56,9 +61,9 @@ func nearest(chain []proc.Process) (Client, proc.Process, bool) {
 // client process says which variable is the right one.
 func (r Resolver) Session() (Session, error) {
 	chain := r.Table.Ancestry(r.Parent)
-	c, p, ok := nearest(chain)
+	c, p, ok := r.nearest(chain)
 	if !ok {
-		for _, k := range Known {
+		for _, k := range r.clients() {
 			if k.SessionEnv != "" && r.Getenv(k.SessionEnv) != "" {
 				return Session{}, &UnknownError{Reason: fmt.Sprintf(
 					"%s is set, but no parent process is a known AI client. The variable may be left over from another session", k.SessionEnv)}

@@ -52,6 +52,10 @@ type model struct {
 	cells ansi.Method
 	// blurred is set while another window has the focus. Then nothing counts as shown.
 	blurred bool
+	// focus is what Look was told last, or nil as long as the terminal has reported nothing. Not every
+	// terminal reports it. telling is set while Look runs, so that two calls cannot overtake each other.
+	focus   *bool
+	telling bool
 
 	threads []store.ThreadStatus
 	loaded  bool
@@ -127,6 +131,7 @@ type (
 		gone bool
 		err  error
 	}
+	lookedMsg  struct{}
 	membersMsg struct {
 		members []store.MemberStatus
 		err     error
@@ -167,6 +172,20 @@ func (m *model) load(force bool) tea.Cmd {
 			r.detail, r.err = &d, err
 		}
 		return r
+	}
+}
+
+// look records whether the app has the focus.
+func (m *model) look() tea.Cmd {
+	looks := !m.blurred
+	if m.telling || m.focus != nil && *m.focus == looks {
+		return nil
+	}
+	m.telling, m.focus = true, &looks
+	return func() tea.Msg {
+		// After an error the owner gets a notification too many or misses one that the app shows.
+		_ = m.opt.Look(m.ctx, looks)
+		return lookedMsg{}
 	}
 }
 
@@ -222,8 +241,13 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 		}
 	case tea.FocusMsg:
 		m.blurred = false
+		return m.look()
 	case tea.BlurMsg:
 		m.blurred = true
+		return m.look()
+	case lookedMsg:
+		m.telling = false
+		return m.look()
 	case tickMsg:
 		if err := m.saveDrafts(); err != nil {
 			m.warn("The unsent text cannot be saved: %v", err)
