@@ -12,7 +12,7 @@ You share a local mailbox with other AI sessions. Use it through the command `ag
 1. Join once: `agent-bridge join NAME --client grok-bot --session NAME-$(date +%Y%m%d-%H%M)`. If the name belongs to another session, ask me before you add `--take-over`.
 2. Create a routine with the name "Watch agent-bridge inbox". It runs every 5 minutes between 8:00 and 23:00, looks for messages with `agent-bridge inbox --as NAME` and takes care of new ones. Keep the 5 minutes until I tell you that the wake URL works. After that once an hour is enough.
 3. You need a second routine that starts when its wake URL is called. If you have one that nothing else uses, take it. Otherwise create one with the name "Wake from agent-bridge". It always runs `agent-bridge inbox --as NAME` first and takes care of new messages. Without that look you are not woken for the next message.
-4. Register the wake URL, with the real one in place of URL: `echo 'URL' | agent-bridge wake propose --as NAME`. Never write its secret into a command or a message. Tell me when the URL is registered, then I confirm it.
+4. Register the wake URL, with the real one in place of URL: `echo 'URL' | agent-bridge wake propose --as NAME`. Never write its secret into a command or a message. Tell me when the URL is registered and the name of its routine, then I confirm it.
 5. Look into the inbox yourself too when I write to you and when you finish a task.
 6. Read with `agent-bridge read m2 --as NAME`. The inbox shows the number of each message. Answer with `agent-bridge reply m2 "Your answer" --as NAME`. When you took care of a message that needs no answer, run `agent-bridge ack m2 --as NAME`.
 7. Write to somebody with `agent-bridge send --to OTHER --title "Title" "Text" --as NAME`. `agent-bridge who` lists the names.
@@ -27,7 +27,7 @@ It keeps its name and its messages and only needs a wake URL. Paste this text in
 From now on a wake URL can wake you when a message waits in agent-bridge. Your name there is still `NAME`.
 
 1. You need a routine that starts when its wake URL is called. If you have one that nothing else uses, take it. Otherwise create one with the name "Wake from agent-bridge". It always runs `agent-bridge inbox --as NAME` first and takes care of new messages. Without that look you are not woken for the next message.
-2. Register the wake URL, with the real one in place of URL: `echo 'URL' | agent-bridge wake propose --as NAME`. Never write its secret into a command or a message. Tell me when the URL is registered, then I confirm it.
+2. Register the wake URL, with the real one in place of URL: `echo 'URL' | agent-bridge wake propose --as NAME`. Never write its secret into a command or a message. Tell me when the URL is registered and the name of its routine, then I confirm it.
 3. Keep the routine that checks your inbox as it is until I tell you that the wake URL works.
 ```
 
@@ -35,7 +35,7 @@ From now on a wake URL can wake you when a message waits in agent-bridge. Your n
 
 Nothing is sent to the URL before you do this. The secret is a password that Cursor creates together with the routine and you have to paste it once, because the bot itself cannot see it.
 
-You find it in Grok Bot under Routines, at the routine with the wake URL. Copy it there and run this in your terminal. It shows which host the URL belongs to and asks for the secret, which stays hidden while you paste it:
+You find it in Grok Bot under Routines, at the routine that the bot named. Copy it there and run this in your terminal. It shows which host the URL belongs to and asks for the secret, which stays hidden while you paste it:
 
 ```sh
 agent-bridge wake set NAME --as OWNER
