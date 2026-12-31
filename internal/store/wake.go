@@ -65,7 +65,7 @@ func (v wakeFile) status(session SessionKey) PingStatus {
 	switch {
 	case v.Method.Type == "":
 		return PingOff
-	case v.Stopped || v.Session != session:
+	case v.Stopped || v.Session != session || session == (SessionKey{}):
 		return PingStopped
 	}
 	return PingActive
@@ -73,7 +73,7 @@ func (v wakeFile) status(session SessionKey) PingStatus {
 
 // proposed returns the URL that waits for the owner. One of an earlier session is void.
 func (v wakeFile) proposed(session SessionKey) string {
-	if v.Proposal == nil || v.Proposal.Session != session {
+	if v.Proposal == nil || v.Proposal.Session != session || session == (SessionKey{}) {
 		return ""
 	}
 	return v.Proposal.URL
@@ -111,6 +111,9 @@ type wakeState struct {
 	// PingedAt is the last ping that was sent. Ignored counts them since the member last looked.
 	PingedAt int64 `json:"pinged_at,omitempty"`
 	Ignored  int   `json:"ignored,omitempty"`
+	// Reacted is set when the member looks after a process took over the next ping. The request may have
+	// woken it by then, before its result is stored.
+	Reacted bool `json:"reacted,omitempty"`
 	// FailedAt is the last failure since then. Refused counts the answers that were an error.
 	FailedAt int64 `json:"failed_at,omitempty"`
 	Refused  int   `json:"refused,omitempty"`
@@ -121,6 +124,9 @@ type wakeState struct {
 	By string `json:"by,omitempty"`
 	At int64  `json:"at,omitempty"`
 }
+
+// react records that the member did something with its mail, so its last ping was not in vain.
+func (s *wakeState) react() { s.Ignored, s.Reacted = 0, true }
 
 func doubled(d time.Duration, times int) int64 {
 	for ; times > 1 && d < longestWait; times-- {
@@ -281,6 +287,16 @@ func pingTarget(ctx context.Context, q querier, by Member, name string, now time
 	return m, err
 }
 
+// sessionToWake returns the session of a member that is about to get a ping. Without one there is nobody
+// to wake. The next session that joins would stop the ping again.
+func sessionToWake(ctx context.Context, q querier, m Member, now time.Time) (SessionKey, error) {
+	session, err := sessionOf(ctx, q, m.ID)
+	if err == nil && session == (SessionKey{}) {
+		err = fail(KindRefused, "no session has the name %s now, so there is nobody to wake. The agent has to join first, Grok Bot does it with: %s join %[1]s --client grok-bot --session %[3]s", m.Name, app.Name, NewSessionID(m.Name, now))
+	}
+	return session, err
+}
+
 // ProposePing stores the URL that wakes the calling member, until the owner confirms it with SetPing.
 // It never touches a ping that is set. The result is false when the URL is in use already.
 func (s *Store) ProposePing(ctx context.Context, m Member, address string) (stored bool, status PingStatus, err error) {
@@ -291,7 +307,7 @@ func (s *Store) ProposePing(ctx context.Context, m Member, address string) (stor
 		return false, "", fail(KindRefused, "an agent proposes its own wake URL, the owner uses: %s wake set NAME", app.Name)
 	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		session, err := sessionOf(ctx, tx, m.ID)
+		session, err := sessionToWake(ctx, tx, m, s.opt.Now())
 		if err != nil {
 			return err
 		}
@@ -316,7 +332,7 @@ func (s *Store) ProposedPing(ctx context.Context, by Member, name string) (addre
 		if err != nil {
 			return err
 		}
-		session, err := sessionOf(ctx, tx, m.ID)
+		session, err := sessionToWake(ctx, tx, m, s.opt.Now())
 		if err != nil {
 			return err
 		}
@@ -353,7 +369,7 @@ func (s *Store) SetPing(ctx context.Context, by Member, name string, method wake
 				return err
 			}
 		}
-		if v.Session, err = sessionOf(ctx, tx, m.ID); err != nil {
+		if v.Session, err = sessionToWake(ctx, tx, m, s.opt.Now()); err != nil {
 			return err
 		}
 		if v.proposed(v.Session) == seen || v.proposed(v.Session) == method.URL {
@@ -429,7 +445,7 @@ func (s *Store) PingMethod(ctx context.Context, by Member, name string) (wake.Me
 		switch status := v.status(session); {
 		case status == PingStopped:
 			if session == (SessionKey{}) {
-				return fail(KindRefused, "the ping of %s is stopped, because no session has the name now", name)
+				return fail(KindRefused, "the ping of %s is stopped, because no session has the name now. It works again when the same session joins, another one needs a ping of its own", name)
 			}
 			return fail(KindRefused, "the ping of %s is stopped, because another session has the name now. Set it again with the URL of that session", name)
 		case status == PingOff && v.proposed(session) != "":
@@ -592,7 +608,7 @@ func (s *Store) ClaimPing(ctx context.Context, by string, except ...string) (*Pi
 			return nil
 		}
 		p := due[0]
-		p.file.State.By, p.file.State.At = by, p.at
+		p.file.State.By, p.file.State.At, p.file.State.Reacted = by, p.at, false
 		job = &PingJob{Member: p.name, Method: p.file.Method, Wait: time.Duration(p.at-s.now()) * time.Millisecond}
 		return s.saveWake(p.name, p.file)
 	})
@@ -608,7 +624,9 @@ func (s *Store) FinishPing(ctx context.Context, by, name string, res wake.Result
 		v.By, v.At, v.Outcome, v.Detail = "", 0, res.Outcome, res.Detail
 		if res.Outcome.Sent() {
 			v.PingedAt, v.FailedAt, v.Refused = s.now(), 0, 0
-			v.Ignored++
+			if !v.Reacted {
+				v.Ignored++
+			}
 			return
 		}
 		v.FailedAt = s.now()

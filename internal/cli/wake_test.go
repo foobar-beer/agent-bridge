@@ -25,6 +25,13 @@ func TestTheOwnerManagesPings(t *testing.T) {
 		}
 	}
 	run(0, "", "join", "bot", "--no-session")
+	s.input = wakeURL + "\n" + wakeSecret + "\n"
+	run(6, "has to join first, Grok Bot does it with: agent-bridge join bot --client grok-bot --session bot-", "wake", "set", "bot", "--as", "owner")
+	s.input = wakeURL
+	run(6, "has to join first", "wake", "propose", "--as", "bot")
+	run(4, "has no ping", "wake", "test", "bot", "--as", "owner")
+	s.input = ""
+	run(0, "", "join", "bot", "--client", "x", "--session", "1")
 	run(0, "", "join", "writer", "--no-session")
 	run(0, "bot     off", "wake", "--as", "owner")
 
@@ -52,7 +59,7 @@ func TestTheOwnerManagesPings(t *testing.T) {
 	run(0, `"auth": "hmac"`, "wake", "show", "--json", "--as", "owner")
 	run(1, "no connection", "wake", "test", "bot", "--as", "owner")
 	run(1, "no connection", "wake", "test", "bot", "--as", "owner", "--json")
-	run(0, "none     ping", "who")
+	run(0, "maybe live  ping", "who")
 	run(0, `"ping": "active"`, "who", "--json")
 
 	// Without a process the sender hears that there was no ping. The message is sent.
@@ -83,7 +90,7 @@ func TestTheOwnerManagesPings(t *testing.T) {
 	s.input = wakeSecret + "-2"
 	run(0, "bot is pinged at https://127.0.0.1:1/…", "wake", "set", "bot", "--as", "owner")
 
-	run(0, "bot, no session, 3 unread messages, its ping is deleted with the URL and the secret", "remove", "bot", "--as", "owner")
+	run(0, "bot, maybe live, its session loses the name, 3 unread messages, its ping is deleted with the URL and the secret", "remove", "bot", "--as", "owner")
 
 	run(0, "are deleted here", "wake", "off", "bot", "--as", "owner")
 	run(0, "had no ping", "wake", "off", "bot", "--as", "owner")
@@ -101,7 +108,7 @@ func TestTheOwnerManagesPings(t *testing.T) {
 func TestCatchingUpBacksOff(t *testing.T) {
 	s := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), parent: shell, input: wakeURL + "\n" + wakeSecret + "\n"}
 	for _, args := range [][]string{
-		{"join", "bot", "--no-session"}, {"join", "writer", "--no-session"}, {"wake", "set", "bot", "--as", "owner"},
+		{"join", "bot", "--client", "x", "--session", "bot"}, {"join", "writer", "--no-session"}, {"wake", "set", "bot", "--as", "owner"},
 		{"send", "--as", "writer", "--to", "bot", "--title", "One", "x"},
 	} {
 		if code, _, errOut := s.run(args...); code != 0 {
@@ -142,7 +149,7 @@ func TestCatchingUpBacksOff(t *testing.T) {
 	// Another member that waits does not have to wait for this one.
 	u.waits["bot"] = pause{misses: 3, until: time.Now().Add(time.Hour)}
 	for _, args := range [][]string{
-		{"join", "second", "--no-session"}, {"wake", "set", "second", "--as", "owner"}, {"send", "--as", "writer", "--to", "second", "--title", "Two", "x"},
+		{"join", "second", "--client", "x", "--session", "second"}, {"wake", "set", "second", "--as", "owner"}, {"send", "--as", "writer", "--to", "second", "--title", "Two", "x"},
 	} {
 		if code, _, errOut := s.run(args...); code != 0 {
 			t.Fatal(errOut)

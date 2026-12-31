@@ -192,7 +192,8 @@ marked as you. With `--json` the reason is in `caller_error`, with the same `cod
 
 `join`, `leave`, `remove`, `who`, `send`, `reply`, `inbox`, `read`, `ack`, `thread` (list, show, done, continue, delete),
 `watch`, `wake` (show, set, test, off, propose, run), `ui`, `guide`, `export` (Markdown) and `version`. Every
-command that prints data has `--json`. Bodies come from an argument, a file or stdin. Messages are written as `m57` and threads as `t12`. The bare number works too.
+command that prints data has `--json`. Bodies come from an argument, a file or stdin. Messages are written as `m57`
+and threads as `t12`. The bare number works too.
 
 `inbox` lists messages without marking them, while `read` marks them as read. `thread show` and `export`
 print whole threads and mark nothing. `ack` includes having read the message. When one id in a command is
@@ -242,10 +243,13 @@ A bot knows its URL and not its secret. `wake propose` stores the URL of the cal
 ever sent to it. The owner confirms it with `wake set NAME`, which shows the member and the host and asks for the
 secret. Without a proposal the URL of the active ping stays. When there is none, or with `--new-url`, it asks for
 the URL too. With `--bearer` or `--sign` an active ping only changes how it uses its secret and nothing is asked,
-unless a proposal waits. A member has to join before. Outside of a
-terminal it reads the URL and the secret as two lines from standard input, or only the secret for a known URL.
+unless a proposal waits. Outside of a terminal it reads the URL and the secret as two lines from standard input, or
+only the secret for a known URL.
 There is no flag for either, because the arguments of a process and the history of a shell can be read. What a bot
 or a person puts into the own shell command, as with `echo URL |`, is out of reach of the program.
+
+A session has to have the name before, also for a proposal. It can be away, because that is when a ping helps. A name
+without a session has nobody to wake, so `wake set` says that the agent has to join first.
 
 A proposal never changes a ping that is active. The old URL is used until the owner confirms the new one. When a
 newer proposal arrives while the owner types the secret, the one that was shown is confirmed and the newer one waits.
@@ -291,7 +295,7 @@ Every ping can cost the owner usage. So these rules keep them few:
 
 - After a ping there is no other one until the member looks at its inbox. `inbox` counts as a look. `read` and
   `ack` count too, but only `inbox` shows that the member knows about all of its messages. What it saw there and
-  left unread causes no ping later.
+  left unread causes no ping later. A look while the request is still on its way counts too.
 - A member that does not look is pinged again after 1 hour, then after 2, 4 and so on up to 24 hours. That happens
   only while mail still waits.
 - Two pings are at least 2 minutes apart. A message that comes in between waits for the rest of that time. When the
