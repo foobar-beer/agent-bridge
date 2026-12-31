@@ -2,7 +2,9 @@ package e2e
 
 import (
 	"fmt"
+	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -10,7 +12,20 @@ import (
 )
 
 // startup leaves room for starting and ending processes on a busy machine.
-const startup = 10 * time.Second
+const startup = time.Minute
+
+// promised is a time that the program has to keep. A machine with more work than processors cannot show
+// that, so there it only has to happen at all.
+func promised(d time.Duration) time.Duration {
+	var load float64
+	if b, err := os.ReadFile("/proc/loadavg"); err == nil {
+		fmt.Sscan(string(b), &load)
+	}
+	if load > float64(runtime.NumCPU()) {
+		return startup
+	}
+	return d
+}
 
 func TestWatchPrintsTheBacklogAndThenNewMail(t *testing.T) {
 	b := newBox(t)

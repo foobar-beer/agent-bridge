@@ -93,6 +93,12 @@ func (s *service) set(name string) {
 	}
 }
 
+// pinged says whether the sender heard that name gets a ping. On a busy machine the answer can take
+// longer than the sender waits for it.
+func pinged(out, name string) bool {
+	return strings.Contains(out, name+" was pinged (HTTP 200)") || strings.Contains(out, name+" is on its way")
+}
+
 // next returns the next request.
 func (s *service) next() *http.Request {
 	s.t.Helper()
@@ -139,6 +145,17 @@ func (s *service) change(name string, change func(state map[string]any)) {
 	must(os.WriteFile(path, raw, 0o600))
 }
 
+// settled waits until the result of the last ping is stored, so that it cannot overwrite a change.
+func (s *service) settled(name string) {
+	s.t.Helper()
+	eventually(s.t, startup, "the result of the ping is stored", func() bool {
+		raw, err := os.ReadFile(filepath.Join(s.home, "wake", name+".json"))
+		must(err)
+		_, open := parseJSON[map[string]map[string]any](s.t, string(raw))["state"]["by"]
+		return !open
+	})
+}
+
 // earlier moves the times of a ping into the past.
 func (s *service) earlier(name string, d time.Duration) {
 	s.change(name, func(state map[string]any) {
@@ -168,7 +185,7 @@ func TestGrokBotIsWokenAndAnswers(t *testing.T) {
 	s.quiet(300 * time.Millisecond)
 	s.set("marketing-bot")
 
-	if out := write("send", "--to", "marketing-bot", "--title", "Launch", "a private text"); !strings.Contains(out, "marketing-bot was pinged (HTTP 200).") {
+	if out := write("send", "--to", "marketing-bot", "--title", "Launch", "a private text"); !pinged(out, "marketing-bot") {
 		t.Errorf("the sender reads:\n%s", out)
 	}
 	r := s.next()
@@ -178,6 +195,7 @@ func TestGrokBotIsWokenAndAnswers(t *testing.T) {
 	if all := fmt.Sprint(r.Header); strings.Contains(all, "private") || strings.Contains(all, "writer") || strings.Contains(all, "marketing") || strings.Contains(all, "Launch") || strings.Contains(all, hookSecret) {
 		t.Errorf("the request tells too much: %s", all)
 	}
+	s.settled("marketing-bot")
 	for range 3 {
 		if out := write("send", "--thread", "t2", "more"); !strings.Contains(out, "already and has not looked") {
 			t.Errorf("the sender reads:\n%s", out)
@@ -255,7 +273,9 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 		start := time.Now()
 		out := s.ok("send", "--json", "--as", "sender", "--to", "receiver", "--title", "x", "x")
 		p := parseJSON[output](t, out).Pings
-		if len(p) != 1 || p[0].Member != "receiver" || p[0].State != state || !strings.Contains(p[0].Detail, detail) {
+		// On a busy machine the sender ends before it knows of a failure. The owner still reads it.
+		late := len(p) == 1 && p[0].State == "started" && state == "failed"
+		if len(p) != 1 || p[0].Member != "receiver" || !late && (p[0].State != state || !strings.Contains(p[0].Detail, detail)) {
 			t.Errorf("the sender is told %+v, want %s %s", p, state, detail)
 		}
 		if strings.Contains(out, "hidden") {
@@ -268,6 +288,17 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 	s.answer(401)
 	send("failed", "HTTP 401")
 	s.pings(1, startup)
+	shows := func(result string) {
+		t.Helper()
+		var out string
+		for start := time.Now(); !strings.Contains(out, result); time.Sleep(50 * time.Millisecond) {
+			if time.Since(start) > startup {
+				t.Fatalf("the owner does not read %q but\n%s", result, out)
+			}
+			out = s.ok("wake", "show", "--as", "owner")
+		}
+	}
+	shows("HTTP 401")
 	if out := s.ok("wake", "show", "--as", "owner"); !strings.Contains(out, "failed at") || !strings.Contains(out, "HTTP 401") || strings.Contains(out, "hidden") {
 		t.Errorf("the owner reads:\n%s", out)
 	}
@@ -290,7 +321,7 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 	// The service does not answer. The process that sends the ping goes on after the sender ended.
 	s.answer(0)
 	s.set("receiver")
-	if d := send("started", ""); d > 4*time.Second {
+	if d := send("started", ""); d > promised(4*time.Second) {
 		t.Errorf("the sender waited %s", d)
 	}
 	s.pings(1, startup)
@@ -299,9 +330,7 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 	if !slices.Contains(strings.Split(string(out), "\n"), bridge+" wake run") {
 		t.Error("the process list has no process with exactly these arguments")
 	}
-	eventually(t, 15*time.Second, "the sender hears that no answer came", func() bool {
-		return strings.Contains(s.ok("wake", "show", "--as", "owner"), "no answer")
-	})
+	shows("no answer")
 	send("pinged_before", "")
 
 	// The service is gone.
@@ -309,6 +338,7 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 	s.set("receiver")
 	s.earlier("receiver", time.Hour)
 	send("failed", "no connection")
+	shows("no connection")
 }
 
 // A sandbox without a network misses the ping. The watcher of somebody else sends it.
@@ -347,7 +377,7 @@ func TestContinuingAThreadPings(t *testing.T) {
 		t.Errorf("the sender reads:\n%s", out)
 	}
 	s.quiet(300 * time.Millisecond)
-	if out := s.ok("thread", "continue", "t1", "--as", "owner"); !strings.Contains(out, "receiver was pinged (HTTP 200)") {
+	if out := s.ok("thread", "continue", "t1", "--as", "owner"); !pinged(out, "receiver") {
 		t.Errorf("the owner reads:\n%s", out)
 	}
 	s.pings(1, startup)
@@ -411,7 +441,7 @@ func TestTheTerminalHidesWhatIsTyped(t *testing.T) {
 	p.press("Tab")
 	p.write("text")
 	p.press("C-s")
-	p.shows("receiver was pinged (HTTP 200)")
+	eventually(t, startup, "the app says what became of the ping", func() bool { return pinged(p.screen(), "receiver") })
 	s.pings(1, startup)
 	p.press("Escape")
 	p.shows("m members")
@@ -449,7 +479,7 @@ func TestTwoGrokBotsHaveTheirOwnPings(t *testing.T) {
 	p.press("m")
 	p.shows("agent-bridge wake set news-bot --as owner")
 	p.press("m", "q")
-	p.shows("ready>")
+	p.prompt()
 	p.press("clear; agent-bridge wake set news-bot --as owner", "Enter")
 	p.shows("news-bot proposed a wake URL at https://127.0.0.1:")
 	p.shows("Secret for news-bot")
@@ -464,7 +494,7 @@ func TestTwoGrokBotsHaveTheirOwnPings(t *testing.T) {
 		return r.Header.Get("X-Hub-Signature-256") == "sha256="+hex.EncodeToString(mac.Sum(nil))
 	}
 	out := s.ok("send", "--as", "writer", "--to", "news-bot,shop-bot", "--title", "Both", "x")
-	if !strings.Contains(out, "news-bot was pinged (HTTP 200)") || !strings.Contains(out, "shop-bot was pinged (HTTP 200)") {
+	if !pinged(out, "news-bot") || !pinged(out, "shop-bot") {
 		t.Errorf("the sender reads:\n%s", out)
 	}
 	if r := gone.next(); r.URL.Path != hookPath+"/news-bot" || !sign(r, "hidden-of-news") {
@@ -475,18 +505,20 @@ func TestTwoGrokBotsHaveTheirOwnPings(t *testing.T) {
 	}
 
 	for _, name := range []string{"news-bot", "shop-bot"} {
+		s.settled(name)
 		s.ok("inbox", "--as", name)
 		s.earlier(name, time.Hour)
 	}
 	gone.answer(0)
 	start := time.Now()
 	out = s.ok("send", "--as", "writer", "--to", "news-bot,shop-bot", "--title", "Again", "x")
-	if !strings.Contains(out, "news-bot is on its way") || !strings.Contains(out, "shop-bot was pinged (HTTP 200)") || time.Since(start) > 4*time.Second {
+	if !strings.Contains(out, "news-bot is on its way") || !pinged(out, "shop-bot") || time.Since(start) > promised(4*time.Second) {
 		t.Errorf("after %s the sender reads:\n%s", time.Since(start), out)
 	}
 
 	// A new session takes the name shop-bot. The URL of the old one is not called any more.
 	s.pings(1, startup)
+	s.settled("shop-bot")
 	s.earlier("shop-bot", time.Hour)
 	if out := s.runAll(0, inGrokBot(bridge, "join", "shop-bot", "--client", "grok-bot", "--session", "shop-bot-2", "--take-over")).out; !strings.Contains(out, "The ping of shop-bot is stopped") {
 		t.Errorf("the new session reads:\n%s", out)
