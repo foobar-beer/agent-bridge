@@ -67,6 +67,7 @@ func TestTheArchiveHoldsTheProgramWithItsTag(t *testing.T) {
 		listed = append(listed, name)
 	}
 	slices.Sort(modules)
+	modules = append(modules, "Unicode data")
 	if !slices.Equal(listed, modules) {
 		t.Errorf("there are licences for\n%s\nand the program contains\n%s", strings.Join(listed, "\n"), strings.Join(modules, "\n"))
 	}
@@ -83,7 +84,7 @@ func TestEveryPlatformHasAllLicences(t *testing.T) {
 		if err != nil {
 			t.Errorf("%s: %v", p, err)
 		}
-		for _, want := range []string{"\nmodernc.org/sqlite v", "Copyright 2009 The Go Authors."} {
+		for _, want := range []string{"\nmodernc.org/sqlite v", "Copyright 2009 The Go Authors.", "UNICODE LICENSE V3"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("the licences for %s have no %q", p, want)
 			}
@@ -110,6 +111,28 @@ func TestLicencesAndNoticesOfAModuleAreCollected(t *testing.T) {
 		"\n---- copied/COPYING ----\n\nanother licence\n"
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestTheUnicodeLicenceNamesOnlyLinkedModules(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	write(t, filepath.Join(root, "LICENSE"), "the licence", 0o644)
+	for modules, want := range map[string]string{
+		"example.com/m v1.0.0,github.com/rivo/uniseg v0.4.7": "for the Unicode data in github.com/rivo/uniseg v0.4.7.\n\nUNICODE LICENSE V3\n",
+		"example.com/m v1.0.0":                               "",
+	} {
+		var packages []linkedPackage
+		for m := range strings.SplitSeq(modules, ",") {
+			packages = append(packages, linkedPackage{m, root, root})
+		}
+		text, err := licences("", packages)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" && strings.Contains(strings.ToLower(text), "unicode") || !strings.Contains(text, want) {
+			t.Errorf("%s: want %q in\n%s", modules, want, text)
+		}
 	}
 }
 

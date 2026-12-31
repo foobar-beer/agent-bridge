@@ -31,7 +31,7 @@ const (
 	exitNameInUse = 5 // another session has the name
 	exitRefused   = 6 // a rule of the mailbox forbids it
 	exitNewer     = 7 // the database belongs to a newer version of the program
-	exitConfig    = 8 // the configuration file cannot be used
+	exitConfig    = 8 // a configuration file cannot be used
 )
 
 // Env is everything a command uses from its surroundings.
@@ -336,7 +336,7 @@ Exit codes:
   5  the name belongs to another session
   6  a rule of the mailbox forbids it
   7  the database belongs to a newer version of the program
-  8  config.json is not valid
+  8  config.json or clients.json is not valid
 `, app.Name, app.Env("AS"))
 	return b.String()
 }

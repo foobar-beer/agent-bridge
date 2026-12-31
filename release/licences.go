@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"maps"
 	"os"
@@ -17,6 +18,22 @@ var (
 	licenceFile = regexp.MustCompile(`(?i)^(un)?(licen[cs]e|copying|copyright)([-_.].*)?$`)
 	noticeFile  = regexp.MustCompile(`(?i)^(notice|patents)([-_.].*)?$`)
 )
+
+// unicodeData lists the modules with tables that were made from the data files of Unicode. Their own
+// licence files do not contain the licence of that data.
+var unicodeData = []string{
+	"Go standard library",                  // unicode
+	"github.com/clipperhouse/displaywidth", // trie.go
+	"github.com/clipperhouse/uax29/v2",     // graphemes/trie.go
+	"github.com/mattn/go-runewidth",        // runewidth_table.go
+	"github.com/rivo/uniseg",               // *properties.go, eastasianwidth.go
+	"modernc.org/sqlite",                   // the tokenizer of FTS5
+}
+
+// It comes from https://www.unicode.org/license.txt.
+//
+//go:embed UNICODE-LICENSE.txt
+var unicodeLicence string
 
 // linkedPackage is one package of the program that comes from somebody else.
 type linkedPackage struct {
@@ -101,14 +118,22 @@ func licences(title string, packages []linkedPackage) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s contains the software below. Its own licence is in the file LICENSE.\n\n", title)
 	modules := slices.Sorted(maps.Keys(texts))
+	var withUnicode []string
 	for _, m := range modules {
 		fmt.Fprintf(&b, "  %s\n", m)
+		if name := m[:strings.LastIndexByte(m, ' ')]; slices.Contains(unicodeData, name) {
+			withUnicode = append(withUnicode, m)
+		}
 	}
 	for _, m := range modules {
 		fmt.Fprintf(&b, "\n%s\n%s\n", strings.Repeat("=", 100), m)
 		for _, name := range slices.Sorted(maps.Keys(texts[m])) {
 			fmt.Fprintf(&b, "\n---- %s ----\n\n%s\n", name, texts[m][name])
 		}
+	}
+	if len(withUnicode) > 0 {
+		fmt.Fprintf(&b, "\n%s\nUnicode data\n\nThe licence below is for the Unicode data in %s.\n\n%s\n",
+			strings.Repeat("=", 100), strings.Join(withUnicode, ", "), strings.TrimSpace(unicodeLicence))
 	}
 	return b.String(), nil
 }

@@ -9,11 +9,14 @@ git pull
 git status --short
 ```
 
-Run the tests on Linux and on a Mac, both on this commit:
+Run the tests on Linux on this commit:
 
 ```
 go test -count=1 ./...
 ```
+
+Nothing is tested on a Mac while this repository is private. From the first public release on the same tests also
+run on a Mac before every release.
 
 Then tag the commit and build the files:
 
@@ -39,7 +42,8 @@ gh release create v1.2.3 --verify-tag --title v1.2.3 --generate-notes \
 - `agentbridge.rb`, the Homebrew formula with the same checksums
 
 `LICENSE-THIRD-PARTY.txt` has the licences of Go and of all modules that are part of the program for that platform.
-The build takes them from the module cache and stops when a module has none.
+The build takes them from the module cache and stops when a module has none. The licence of the Unicode data in some of
+them is in `release/UNICODE-LICENSE.txt`.
 
 For a tag with a suffix such as `v1.2.3-rc.1` add `--prerelease` to the last command. The installer takes a
 pre-release only when its version is given.
@@ -47,6 +51,12 @@ pre-release only when its version is given.
 The release is built by a small Go program in this repository and not by GoReleaser, because one pure Go
 binary for four platforms needs little more than `go build`. The same commit and Go version produce the same
 bytes, so anybody can build an archive again and compare the checksum.
+
+## Before the repository becomes public
+
+The archives of all versions up to v0.3.0 have no licence notices of the bundled software. They have to be deleted or
+replaced before, because they become public together with the repository. A replaced archive also needs a new
+`checksums.txt` and a new `agentbridge.rb` in its release.
 
 ## Homebrew
 

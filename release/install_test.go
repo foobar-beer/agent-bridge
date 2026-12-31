@@ -466,6 +466,9 @@ func TestAFailedInstallChangesNothing(t *testing.T) {
 		{"archive not in the checksums", "does not list", nil, func(m *machine) {
 			m.github.releases["v1.2.3"][checksums] = []byte("\n")
 		}},
+		{"missing checksums", "there is no release v1.2.3 with a checksums.txt", nil, func(m *machine) {
+			delete(m.github.releases["v1.2.3"], checksums)
+		}},
 		{"missing archive", "has no " + archive, nil, func(m *machine) {
 			delete(m.github.releases["v1.2.3"], archive)
 		}},
