@@ -176,6 +176,41 @@ func TestOnlyTheUserCanReadTheMailbox(t *testing.T) {
 	}
 }
 
+// The sandbox of a client can make the directory read-only. The error has to say what to allow.
+func TestABlockedDirectoryIsNamed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write everywhere")
+	}
+	b := newBox(t)
+	b.member("alpha")
+	check := func(home string, args ...string) {
+		t.Helper()
+		cmd := b.command(bridge, args...)
+		cmd.Env = append(cmd.Env, "AGENT_BRIDGE_HOME="+home)
+		r, err := exec1(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.code != 1 || !strings.Contains(r.errOut, home+" has to be writable") || !strings.Contains(r.errOut, "sandbox") {
+			t.Errorf("%q: exit code %d and %q", args, r.code, r.errOut)
+		}
+	}
+	readOnly := func(dir string) {
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	}
+
+	// The database exists, but SQLite cannot create its side files.
+	readOnly(b.home)
+	check(b.home, "inbox", "--as", "alpha")
+	// The directory does not exist and cannot be created.
+	parent := t.TempDir()
+	readOnly(parent)
+	check(filepath.Join(parent, "data"), "who")
+}
+
 func TestANewerDatabaseIsRefused(t *testing.T) {
 	b := newBox(t)
 	b.member("alpha")

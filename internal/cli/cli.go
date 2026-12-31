@@ -275,9 +275,23 @@ func (c *call) member(ctx context.Context) (store.Member, error) {
 		return store.Member{}, err
 	}
 	if w.name != "" {
-		return c.store.MemberByName(ctx, w.name)
+		return c.named(ctx, w.name)
 	}
 	return c.store.MemberBySession(ctx, key(w.session), process(w.session.Process))
+}
+
+// named returns the member a caller names. A client that publishes no session id always names itself,
+// so this is where its binding learns that the client was restarted. Any other client that uses the
+// name leaves the binding alone.
+func (c *call) named(ctx context.Context, name string) (store.Member, error) {
+	m, err := c.store.MemberByName(ctx, name)
+	if err != nil || m.Client == "" || identity.PublishesID(m.Client) {
+		return m, err
+	}
+	if client, p, ok := c.resolver().Nearest(); ok && client.Name == m.Client {
+		err = c.store.Seen(ctx, m, m.Client, process(p))
+	}
+	return m, err
 }
 
 func overview() string {

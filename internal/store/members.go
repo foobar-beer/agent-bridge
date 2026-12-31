@@ -18,6 +18,8 @@ type Member struct {
 	ID    int64
 	Name  string
 	Owner bool
+	// Client is the client of the session that has the name. Only MemberByName fills it in.
+	Client string
 }
 
 // Presence says whether a member's session is there to be woken.
@@ -186,11 +188,22 @@ func (s *Store) MemberByName(ctx context.Context, name string) (Member, error) {
 
 func memberByName(ctx context.Context, q querier, name string) (Member, error) {
 	var m Member
-	err := q.QueryRowContext(ctx, "SELECT id, name, is_owner FROM members WHERE name = ?", name).Scan(&m.ID, &m.Name, &m.Owner)
+	err := q.QueryRowContext(ctx, `SELECT m.id, m.name, m.is_owner, coalesce(s.client, '')
+		FROM members m LEFT JOIN sessions s ON s.member_id = m.id WHERE m.name = ?`, name).Scan(&m.ID, &m.Name, &m.Owner, &m.Client)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, fail(KindNotFound, "there is no member named %q", name)
 	}
 	return m, err
+}
+
+// Seen records that the session of a member runs in this process now. It does nothing when the name
+// meanwhile belongs to a session of another client.
+func (s *Store) Seen(ctx context.Context, m Member, client string, process Process) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET pid = ?, pid_start = ?, last_seen_at = ? WHERE member_id = ? AND client = ?",
+			process.PID, process.Start, s.now(), m.ID, client)
+		return err
+	})
 }
 
 // MemberBySession finds the member a session is joined as. It records that the session was seen and

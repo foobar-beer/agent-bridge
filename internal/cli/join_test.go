@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +56,8 @@ type terminal struct {
 	home   string
 	parent int
 	env    map[string]string
+	// table is the machine unless it is set.
+	table processes
 }
 
 func (s terminal) run(args ...string) (code int, out, errOut string) {
@@ -64,9 +67,12 @@ func (s terminal) run(args ...string) (code int, out, errOut string) {
 		s.t.Fatal(err)
 	}
 	defer stdin.Close()
+	if s.table == nil {
+		s.table = machine
+	}
 	var o, e bytes.Buffer
 	code = Run(s.t.Context(), args, Env{
-		Stdin: stdin, Stdout: &o, Stderr: &e, Table: machine, PID: 1000, Parent: s.parent, Now: time.Now,
+		Stdin: stdin, Stdout: &o, Stderr: &e, Table: s.table, PID: 1000, Parent: s.parent, Now: time.Now,
 		Getenv: func(k string) string {
 			if k == "AGENT_BRIDGE_HOME" {
 				return s.home
@@ -225,6 +231,55 @@ func TestWhoSaysThatTheCallerIsNotKnown(t *testing.T) {
 	_, out, _ := s.run("who", "--as", "owner", "--json")
 	if got := decode[output](t, out); got.You != "owner" || got.CallerError != nil {
 		t.Errorf("a known caller: %s", out)
+	}
+}
+
+func TestGrokBotKeepsItsNameAfterARestart(t *testing.T) {
+	now := maps.Clone(machine)
+	s := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), parent: inGrokBot, table: now}
+	claude := s
+	claude.parent, claude.env = inClaude, map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"}
+	presence := func() string {
+		t.Helper()
+		type output struct {
+			Members []struct{ Name, Presence string }
+		}
+		_, out, _ := claude.run("who", "--json")
+		return decode[output](t, out).Members[0].Presence
+	}
+	if code, _, errOut := s.run("join", "helper", "--client", "grok-bot", "--session", "helper"); code != 0 {
+		t.Fatal(errOut)
+	}
+	delete(now, inGrokBot)
+	if got := presence(); got != "away" {
+		t.Fatalf("after the end of Grok Bot the member is %s", got)
+	}
+
+	// Another client that uses the name says nothing about Grok Bot.
+	claude.run("inbox", "--as", "helper")
+	if got := presence(); got != "away" {
+		t.Errorf("after a command of claude the member is %s", got)
+	}
+	for i, short := range []struct {
+		env  map[string]string
+		args []string
+	}{
+		{nil, []string{"inbox", "--as", "helper"}},
+		{map[string]string{"AGENT_BRIDGE_AS": "helper"}, []string{"inbox"}},
+	} {
+		// Every round is a restart.
+		s.parent, s.env = 20+i, short.env
+		now[s.parent] = proc.Process{PID: s.parent, PPID: shell, Name: "grok-bot"}
+		if code, _, errOut := s.run(short.args...); code != 0 {
+			t.Fatal(errOut)
+		}
+		if got := presence(); got != "live" {
+			t.Errorf("after %q the member is %s", short.args, got)
+		}
+		if code, _, _ := claude.run("join", "helper"); code != 5 {
+			t.Errorf("another session takes the name, exit code %d", code)
+		}
+		delete(now, s.parent)
 	}
 }
 

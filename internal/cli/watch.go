@@ -34,7 +34,7 @@ func watch(*flag.FlagSet) runner {
 		}
 		target := store.WatchTarget{Member: w.name}
 		if w.name != "" {
-			if _, err := c.store.MemberByName(ctx, w.name); err != nil {
+			if _, err := c.named(ctx, w.name); err != nil {
 				return err
 			}
 		} else {

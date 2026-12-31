@@ -22,6 +22,9 @@ An existing directory that other users can read is tightened to 0700 when it hol
 directory, so a wrong path cannot lock up a shared one. A commit waits for the disk (`synchronous=FULL`), so
 a message that was reported as sent survives a power failure.
 
+The directory has to be writable even for reading, because of WAL mode and because reading marks messages. The
+sandbox of an AI client may block that. Then the error names the directory to allow there.
+
 SQLite had a bug that could corrupt a WAL database written by several processes. It is fixed in 3.51.3, so the
 driver must not go below that. The current driver contains 3.54.1 and needs Go 1.26, which is why `go.mod`
 has a `toolchain` line.
@@ -115,7 +118,9 @@ success there would believe that it joined and nobody would ever wake it. The er
 A name without a session is not protected, so any session can join under it without `--take-over`.
 
 Grok Bot publishes no session id. Its rule is `join NAME --client grok-bot --session NAME` and then `--as NAME`
-in every command. The name serves as the session id, so it is protected like any other.
+in every command. The name serves as the session id, so it is protected like any other. After a restart of Grok
+Bot the first command with `--as NAME` records the new process. Only a command that runs inside Grok Bot does
+that. The same goes for `AGENT_BRIDGE_AS` and for any other client that publishes no session id.
 
 When a session already has the name, even one that is away, a join without a session needs `--take-over`. The
 caller gains nothing from it and the session would lose its name.

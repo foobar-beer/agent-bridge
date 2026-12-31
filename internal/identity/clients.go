@@ -33,6 +33,17 @@ var Known = []Client{
 	{Name: "codex", Executable: "codex", SessionEnv: "CODEX_THREAD_ID"},
 }
 
+// PublishesID reports whether the sessions of a client can be told apart by a variable. It is true
+// for a client that is not in the list, because nothing is known about it.
+func PublishesID(client string) bool {
+	for _, c := range Known {
+		if c.Name == client {
+			return c.SessionEnv != ""
+		}
+	}
+	return true
+}
+
 var versionSuffix = regexp.MustCompile(`^-v?[0-9][0-9A-Za-z.+_-]*$`)
 
 // interpreters run a client whose program file is a script. The script is their first argument.

@@ -97,7 +97,7 @@ func (w *Watch) Close(ctx context.Context) error {
 func (w *Watch) Next(ctx context.Context) ([]Notice, error) {
 	// The version is read before the messages. A message that arrives in between changes it again.
 	var version int64
-	if err := retry(ctx, func() error {
+	if err := w.s.retry(ctx, func() error {
 		return w.s.db.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version)
 	}); err != nil {
 		return nil, err

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"time"
 
 	"modernc.org/sqlite"
@@ -59,7 +60,7 @@ func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
 	}
 	path := filepath.Join(dir, FileName)
 	if err := secure(dir, path); err != nil {
-		return nil, err
+		return nil, explain(dir, err)
 	}
 
 	// immediate: a transaction that writes takes the write lock at its start, so it never has to
@@ -200,7 +201,7 @@ func ownerName(ctx context.Context, q querier) (string, error) {
 // version returns the schema version. It refuses a database from a newer program.
 func (s *Store) version(ctx context.Context) (int, error) {
 	var v int
-	err := retry(ctx, func() error { return s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v) })
+	err := s.retry(ctx, func() error { return s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v) })
 	if err != nil {
 		return 0, fmt.Errorf("open the database: %w", err)
 	}
@@ -261,7 +262,7 @@ func (s *Store) read(ctx context.Context, fn func(*sql.Tx) error) error {
 }
 
 func (s *Store) transact(ctx context.Context, opts *sql.TxOptions, fn func(*sql.Tx) error) error {
-	return retry(ctx, func() error {
+	return s.retry(ctx, func() error {
 		tx, err := s.db.BeginTx(ctx, opts)
 		if err != nil {
 			return err
@@ -277,12 +278,12 @@ func (s *Store) transact(ctx context.Context, opts *sql.TxOptions, fn func(*sql.
 // retry repeats fn while other processes hold a lock. SQLite waits by itself in most cases, but some
 // locks, such as the one for switching to WAL, fail at once. A failed attempt was rolled back, so
 // repeating it cannot store anything twice.
-func retry(ctx context.Context, fn func() error) error {
+func (s *Store) retry(ctx context.Context, fn func() error) error {
 	deadline := time.Now().Add(busyLimit)
 	for {
 		err := fn()
 		if err == nil || !isBusy(err) || time.Now().After(deadline) {
-			return err
+			return explain(s.dir, err)
 		}
 		select {
 		case <-ctx.Done():
@@ -290,6 +291,21 @@ func retry(ctx context.Context, fn func() error) error {
 		case <-time.After(time.Duration(5+rand.IntN(45)) * time.Millisecond):
 		}
 	}
+}
+
+// explain names the directory when it cannot be written. SQLite only says "unable to open database
+// file" then, also for reading, because WAL mode needs files next to the database.
+func explain(dir string, err error) error {
+	var e *sqlite.Error
+	blocked := errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS)
+	if errors.As(err, &e) {
+		code := e.Code() & 0xff
+		blocked = code == sqlite3.SQLITE_CANTOPEN || code == sqlite3.SQLITE_READONLY
+	}
+	if !blocked {
+		return err
+	}
+	return fmt.Errorf("%s has to be writable, also for reading messages. The sandbox of an AI client may block it, then allow the directory there: %w", dir, err)
 }
 
 func isBusy(err error) bool {
