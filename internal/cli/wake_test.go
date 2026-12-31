@@ -157,22 +157,22 @@ func TestCatchingUpBacksOff(t *testing.T) {
 		}
 	}
 	step(4, nil, 0)
-	if strings.Join(u.tried, " ") != "second" {
-		t.Errorf("a process was started for %q", u.tried)
+	if strings.Join(u.runs[0].tried, " ") != "second" {
+		t.Errorf("a process was started for %q", u.runs[0].tried)
 	}
 
 	// One process reaches the second one and not the first one. Only that one waits.
 	result <- nil
 	u.waits["bot"] = pause{until: time.Now()}
 	u.run(context.Background(), c)
-	if strings.Join(u.tried, " ") != "bot second" {
-		t.Fatalf("a process was started for %q", u.tried)
+	if strings.Join(u.runs[0].tried, " ") != "bot second" {
+		t.Fatalf("a process was started for %q", u.runs[0].tried)
 	}
 	for _, r := range []struct {
 		name    string
 		outcome wake.Outcome
 	}{{"bot", wake.Unreachable}, {"second", wake.Accepted}} {
-		if _, err := c.store.ClaimPing(t.Context(), "p", map[string]string{"bot": "second", "second": "bot"}[r.name]); err != nil {
+		if _, err := c.store.ClaimPing(t.Context(), "p", 0, map[string]string{"bot": "second", "second": "bot"}[r.name]); err != nil {
 			t.Fatal(err)
 		}
 		if err := c.store.FinishPing(t.Context(), "p", r.name, wake.Result{Outcome: r.outcome}); err != nil {
@@ -272,6 +272,7 @@ func TestACommandNeedsTheOwner(t *testing.T) {
 	run(shell, 0, `"type": "command"`, "wake", "--json", "--as", "owner")
 	run(shell, 0, "got queue --thread x1", "wake", "test", "helper-bot", "--as", "owner")
 	run(inCodex, 0, "already", append([]string{"wake", "propose"}, queue...)...)
+	run(shell, 2, "proposed nothing new:\n  "+bin+"/"+whole+"\nNothing was changed. This sets another command:\n  agent-bridge wake set helper-bot --as owner --command", "wake", "set", "helper-bot", "--as", "owner")
 	if err := os.WriteFile(filepath.Join(bin, "broken"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

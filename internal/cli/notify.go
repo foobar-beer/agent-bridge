@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"flag"
 	"fmt"
+	"time"
 
 	"github.com/foobar-beer/agent-bridge/internal/app"
 	"github.com/foobar-beer/agent-bridge/internal/notify"
@@ -83,7 +84,12 @@ func (c *call) showNotices(ctx context.Context) error {
 		}
 		shown := map[int64]uint32{}
 		var failure error
-		for _, n := range job.Notices {
+		for i, n := range job.Notices {
+			if i > 0 {
+				if mine, err := c.store.KeepNotices(ctx, by); err != nil || !mine {
+					return err
+				}
+			}
 			summary, body := text.OwnerNotice(n)
 			number, err := c.Notify(ctx, notify.Notice{Summary: summary, Body: body, Urgent: n.NeedsOwner || n.Paused, Replace: n.Replace})
 			if err != nil {
@@ -102,10 +108,10 @@ func (c *call) showNotices(ctx context.Context) error {
 	}
 }
 
-// due names the members for which a process should be started. The owner is among them when a notification
-// waits.
-func (c *call) due(ctx context.Context) ([]string, error) {
-	names, err := c.store.PingsDue(ctx)
+// due names the members for which a process should be started, also for the pings that are due only within
+// ahead. The owner is among them when a notification waits.
+func (c *call) due(ctx context.Context, ahead time.Duration) ([]string, error) {
+	names, err := c.store.PingsDue(ctx, ahead)
 	if err != nil {
 		return nil, err
 	}

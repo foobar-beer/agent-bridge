@@ -105,7 +105,7 @@ owner's watcher also prints a line when a thread is paused.`,
 		},
 		{
 			name:    "wake",
-			usage:   "wake [show] | wake set NAME [--new-url] [--bearer | --sign] | wake set NAME --command PROGRAM ... | wake test NAME | wake off NAME | wake propose [--command PROGRAM ...] | wake run",
+			usage:   "wake [show] | wake set NAME [--new-url] [--bearer | --sign] | wake set NAME --command PROGRAM ... | wake test NAME | wake off NAME | wake propose [--command PROGRAM ...] | wake run [--now]",
 			summary: "Wake a member without a watcher, by a webhook or a command",
 			details: `
 Only the owner can set, test, show and switch off a ping. It is off until then. A member can propose
@@ -135,7 +135,8 @@ one ping until it looks at its inbox again. When it does not look, the ping is r
 hour, then after 2, 4 and so on up to 24 hours. Two requests to a URL are at least 2 minutes apart,
 two commands 5 seconds.
 
-run sends the pings that are due and needs no name. The program starts it by itself after a message.`,
+run sends the pings that are due and needs no name. The program starts it by itself after a message.
+It also waits up to 2 minutes for a ping that is due soon, unless --now is given.`,
 			caller: true, setup: wakeUp,
 		},
 		{name: "notify", usage: "notify [show | on | off | test]", summary: "Desktop notifications for the owner", caller: true, setup: notifications,

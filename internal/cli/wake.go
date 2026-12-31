@@ -44,6 +44,7 @@ func wakeUp(fs *flag.FlagSet) runner {
 	sign := fs.Bool("sign", false, "for set: sign the request again after --bearer")
 	newURL := fs.Bool("new-url", false, "for set: ask for a URL although one is known")
 	yes := fs.Bool("yes", false, "for set: confirm the proposed command without a question")
+	now := fs.Bool("now", false, "for run: leave out what is due only later")
 	var command wholeRest
 	fs.Var(&command, "command", "for set and propose: wake with this `command`, has to be the last flag")
 	url := fs.String("url", "", "not accepted, the URL is asked for or read from standard input")
@@ -54,6 +55,9 @@ func wakeUp(fs *flag.FlagSet) runner {
 		action, args := args[0], args[1:]
 		if (*bearer || *sign || *newURL || *yes) && action != "set" {
 			return usagef("--bearer, --sign, --new-url and --yes belong to wake set")
+		}
+		if *now && action != "run" {
+			return usagef("--now belongs to wake run")
 		}
 		if command != nil {
 			switch {
@@ -98,7 +102,11 @@ func wakeUp(fs *flag.FlagSet) runner {
 			// A desktop that does not answer must not hold up the pings.
 			notified := make(chan error, 1)
 			go func() { notified <- c.showNotices(ctx) }()
-			err := c.runPings(ctx)
+			ahead := store.PingAhead
+			if *now {
+				ahead = 0
+			}
+			err := c.runPings(ctx, ahead)
 			return errors.Join(err, <-notified)
 		}
 
@@ -243,6 +251,9 @@ func (c *call) setPing(ctx context.Context, owner store.Member, name string, pro
 	}
 	if bearer || sign {
 		method.Bearer = bearer
+	}
+	if err == nil && current.Type == wake.Command && method.URL == "" && !newURL && len(in) < 2 {
+		return usagef("%s is woken by this command and proposed nothing new:\n  %s\nNothing was changed. This sets another command:\n  %s --command PROGRAM ...\nThis puts a wake URL in its place:\n  %[3]s --new-url", name, current.Target(), c.wakeCommand("set", name))
 	}
 	known := method.URL != "" && !newURL
 	switch {
@@ -423,7 +434,7 @@ func (c *call) showPings(ctx context.Context, owner store.Member) error {
 // runPings sends the pings that are due, all at once, so that a slow one does not hold up the others.
 // For one that is due soon it waits, as long as the store allows it. It fails when one
 // could not be sent, so that whoever started it can wait longer before the next try.
-func (c *call) runPings(ctx context.Context) error {
+func (c *call) runPings(ctx context.Context, ahead time.Duration) error {
 	type result struct {
 		member string
 		wake.Result
@@ -444,7 +455,7 @@ func (c *call) runPings(ctx context.Context) error {
 		return c.store.FinishPing(ctx, by, r.member, r.Result)
 	}
 	for {
-		job, err := c.store.ClaimPing(ctx, by, handled...)
+		job, err := c.store.ClaimPing(ctx, by, ahead, handled...)
 		switch {
 		case err != nil:
 			// The results of the others are still recorded, otherwise they would be sent again.
@@ -500,7 +511,7 @@ func startAgain(home string, args ...string) (<-chan error, error) {
 // a sandbox.
 func (c *call) ping(ctx context.Context, members []string, since time.Time) []store.Ping {
 	// The message is stored. A failure here must not look like a failure to send.
-	due, err := c.due(ctx)
+	due, err := c.due(ctx, store.PingAhead)
 	var broken error
 	if err == nil && len(due) > 0 {
 		_, broken = c.Start(c.home, "wake", "run")
@@ -529,14 +540,20 @@ func (c *call) ping(ctx context.Context, members []string, since time.Time) []st
 	}
 }
 
-// catchUp sends pings that others missed. A watcher and the terminal app call it now and then.
+// catchUp does what others missed. A watcher and the terminal app call it now and then. As they look again
+// soon, their processes take only what is due now. So none of them sleeps and holds up what comes next.
 type catchUp struct {
-	running <-chan error
-	tried   []string
-	since   time.Time
+	runs []attempt
 	// waits holds the members that could not be reached from here, so that one of them does not hold up
 	// the others.
 	waits map[string]pause
+}
+
+// attempt is a process that was started for some members.
+type attempt struct {
+	done  <-chan error
+	tried []string
+	since time.Time
 }
 
 type pause struct {
@@ -548,44 +565,57 @@ func (u *catchUp) run(ctx context.Context, c *call) {
 	if u.waits == nil {
 		u.waits = map[string]pause{}
 	}
-	if u.running != nil {
+	u.runs = slices.DeleteFunc(u.runs, func(a attempt) bool {
 		select {
-		case err := <-u.running:
-			u.running = nil
-			var failed []store.Ping
-			if err != nil {
-				failed, _ = c.store.Pings(ctx, u.tried, u.since)
-				failed = slices.DeleteFunc(failed, func(p store.Ping) bool { return p.State != store.PingFailed && p.State != store.PingStarted })
-			}
-			if n, e := c.store.Notices(ctx); err != nil && e == nil && n.FailedAt != nil && !n.FailedAt.Before(u.since.Truncate(time.Millisecond)) {
-				failed = append(failed, store.Ping{Member: c.config.Owner})
-			}
-			for _, name := range u.tried {
-				w := u.waits[name]
-				delete(u.waits, name)
-				// The others in the same process were pinged.
-				if slices.ContainsFunc(failed, func(p store.Ping) bool { return p.Member == name }) {
-					if time.Since(w.until) > missLongest {
-						w.misses = 0 // a trouble of long ago
-					}
-					u.waits[name] = pause{w.misses + 1, time.Now().Add(min(missLongest, missFirst<<min(w.misses, 10)))}
-				}
-			}
+		case err := <-a.done:
+			u.judge(ctx, c, a, err)
+			return true
 		default:
-			return
+			return false
 		}
-	}
-	due, err := c.due(ctx)
+	})
+	due, err := c.due(ctx, 0)
 	if err != nil {
 		return
 	}
-	due = slices.DeleteFunc(due, func(name string) bool { return time.Now().Before(u.waits[name].until) })
+	due = slices.DeleteFunc(due, func(name string) bool {
+		return time.Now().Before(u.waits[name].until) || slices.ContainsFunc(u.runs, func(a attempt) bool { return slices.Contains(a.tried, name) })
+	})
 	if len(due) == 0 {
 		return
 	}
+	since := c.Now()
 	// Without a new process there is nothing to do but to try again later.
-	u.tried, u.since = due, c.Now()
-	u.running, _ = c.Start(c.home, "wake", "run")
+	if done, err := c.Start(c.home, "wake", "run", "--now"); err == nil {
+		u.runs = append(u.runs, attempt{done, due, since})
+	}
+}
+
+// judge lets the members wait longer that a process could not reach.
+func (u *catchUp) judge(ctx context.Context, c *call, a attempt, err error) {
+	var failed []string
+	if err != nil {
+		pings, _ := c.store.Pings(ctx, a.tried, a.since)
+		for _, p := range pings {
+			if p.State == store.PingFailed || p.State == store.PingStarted {
+				failed = append(failed, p.Member)
+			}
+		}
+		if n, err := c.store.Notices(ctx); err == nil && n.FailedAt != nil && !n.FailedAt.Before(a.since.Truncate(time.Millisecond)) {
+			failed = append(failed, c.config.Owner)
+		}
+	}
+	for _, name := range a.tried {
+		w := u.waits[name]
+		delete(u.waits, name)
+		// The others in the same process were reached.
+		if slices.Contains(failed, name) {
+			if time.Since(w.until) > missLongest {
+				w.misses = 0 // a trouble of long ago
+			}
+			u.waits[name] = pause{w.misses + 1, time.Now().Add(min(missLongest, missFirst<<min(w.misses, 10)))}
+		}
+	}
 }
 
 func printNotes(w io.Writer, pings []store.Ping) {

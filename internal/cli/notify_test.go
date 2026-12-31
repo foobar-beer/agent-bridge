@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/foobar-beer/agent-bridge/internal/notify"
 )
@@ -45,5 +47,36 @@ func TestANotificationNamesTheSenderAndNotTheText(t *testing.T) {
 	run(0, "wake", "run")
 	if len(shown) != 2 {
 		t.Errorf("shown after switching off %+v", shown[2:])
+	}
+}
+
+// Every notification of a batch can take almost as long as the desktop may take to answer.
+func TestASlowDesktopShowsNothingTwice(t *testing.T) {
+	s := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), parent: shell, started: &[]string{}}
+	for _, args := range [][]string{{"join", "bot", "--no-session"},
+		{"send", "--as", "bot", "--to", "owner", "--title", "One", "x"}, {"send", "--as", "bot", "--to", "owner", "--title", "Two", "x"},
+		{"send", "--as", "bot", "--to", "owner", "--title", "Three", "x"}, {"send", "--as", "bot", "--to", "owner", "--title", "Four", "x"},
+	} {
+		if code, _, errOut := s.run(args...); code != 0 {
+			t.Fatal(errOut)
+		}
+	}
+	clock, shown := time.Now(), 0
+	c := &call{}
+	c.Env = Env{Table: machine, Now: func() time.Time { return clock }, Getenv: func(k string) string { return map[string]string{"AGENT_BRIDGE_HOME": s.home}[k] },
+		Notify: func(ctx context.Context, _ notify.Notice) (uint32, error) {
+			shown++
+			clock = clock.Add(notify.Timeout)
+			if job, err := c.store.ClaimNotices(ctx, "another process"); err != nil || job != nil {
+				t.Errorf("another process shows them too during notification %d: %v", shown, err)
+			}
+			return 1, nil
+		}}
+	if err := c.open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer c.store.Close()
+	if err := c.showNotices(t.Context()); err != nil || shown != 4 {
+		t.Errorf("%d notifications, want 4: %v", shown, err)
 	}
 }

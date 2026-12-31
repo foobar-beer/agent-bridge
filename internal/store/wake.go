@@ -29,9 +29,9 @@ const (
 	pingGap = 2 * time.Minute
 	// commandGap is the same for a command on this machine. It only joins messages that arrive together.
 	commandGap = 5 * time.Second
-	// pingAhead is how long a process waits for a ping that is due only later. It covers pingGap and the
-	// first try after an error.
-	pingAhead = 2 * time.Minute
+	// PingAhead is how long the process of a sender waits for a ping that is due only later, because nobody
+	// may look again. It covers pingGap and the first try after an error.
+	PingAhead = 2 * time.Minute
 	// pingRepeat is the time until a member that does not look is pinged again. It doubles each time.
 	pingRepeat = time.Hour
 	// refusedRetry is the time after an answer that is an error. It doubles each time.
@@ -87,9 +87,10 @@ func (v wakeFile) proposed(session SessionKey) wake.Method {
 		return wake.Method{}
 	case p.URL != "":
 		return wake.Method{Type: wake.Webhook, URL: p.URL}
-	default:
+	case len(p.Args) > 0:
 		return wake.Method{Type: wake.Command, Args: p.Args}
 	}
+	return wake.Method{}
 }
 
 // fill puts the values that belong to a member into a command.
@@ -186,6 +187,12 @@ func (s wakeState) taken(by string, now int64) bool {
 
 func (s *Store) wakePath(name string) string { return filepath.Join(s.dir, wakeDir, name+".json") }
 
+// proposalPath is where a proposed command is. The first program with pings knows no commands. While it
+// still runs it would drop one from the other file as soon as it records a ping there.
+func (s *Store) proposalPath(name string) string {
+	return filepath.Join(s.dir, wakeDir, name+".proposal")
+}
+
 // wakeNames lists the members with a file. Most mailboxes have none, so this has to be cheap.
 func (s *Store) wakeNames() ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(s.dir, wakeDir))
@@ -240,20 +247,48 @@ func (s *Store) loadWake(name string) (wakeFile, error) {
 			return v, fmt.Errorf("%s cannot be used: %w", path, err)
 		}
 	}
+	if v.Proposal == nil {
+		raw, err := os.ReadFile(s.proposalPath(name))
+		if errors.Is(err, fs.ErrNotExist) {
+			return v, nil
+		}
+		if err == nil {
+			err = json.Unmarshal(raw, &v.Proposal)
+		}
+		if err != nil {
+			return v, fmt.Errorf("%s cannot be read, remove it: %w", s.proposalPath(name), err)
+		}
+	}
 	return v, nil
 }
 
 func (s *Store) saveWake(name string, v wakeFile) error {
-	raw, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(filepath.Join(s.dir, wakeDir), 0o700); err != nil {
 		return explain(s.dir, err)
 	}
+	if v.Proposal != nil && v.Proposal.URL == "" {
+		if err := s.replaceFile(s.proposalPath(name), v.Proposal); err != nil {
+			return err
+		}
+		v.Proposal = nil
+		return s.replaceFile(s.wakePath(name), v)
+	}
+	if err := s.replaceFile(s.wakePath(name), v); err != nil {
+		return err
+	}
+	if err := os.Remove(s.proposalPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return explain(s.dir, err)
+	}
+	return nil
+}
+
+func (s *Store) replaceFile(path string, content any) error {
+	raw, err := json.MarshalIndent(content, "", "  ")
+	if err != nil {
+		return err
+	}
 	// A rename replaces the file in one step, so an interrupted write never loses the secret. A
 	// leftover of one is removed first, because an existing file would keep its mode.
-	path := s.wakePath(name)
 	os.Remove(path + ".new")
 	f, err := os.OpenFile(path+".new", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -268,7 +303,7 @@ func (s *Store) saveWake(name string, v wakeFile) error {
 
 // dropWake removes everything about the ping of a member.
 func (s *Store) dropWake(name string) error {
-	for _, path := range []string{s.wakePath(name) + ".new", s.wakePath(name)} {
+	for _, path := range []string{s.wakePath(name) + ".new", s.wakePath(name), s.proposalPath(name) + ".new", s.proposalPath(name)} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return explain(s.dir, err)
 		}
@@ -371,7 +406,9 @@ func (s *Store) ProposedPing(ctx context.Context, by Member, name string) (metho
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		method = v.proposed(session)
+		if method = v.proposed(session); err == nil && method.Type == "" && v.Proposal != nil && v.Proposal.Session == session {
+			return fail(KindInvalid, "the proposal of %s is empty. Ask it to propose again how to wake it, or decline that with: %s wake off %[1]s --as %[3]s", name, app.Name, by.Name)
+		}
 		return err
 	})
 	return method, err
@@ -562,9 +599,9 @@ type duePing struct {
 	at   int64
 }
 
-// duePings lists the pings that by could send within pingAhead, the first one first. It also returns the
-// ones that by took over before and that are not needed any more.
-func (s *Store) duePings(ctx context.Context, tx *sql.Tx, names []string, by string, presence func(Process) (Presence, error)) (due, stale []duePing, err error) {
+// duePings lists the pings that by could send now or within ahead, the first one first. It also returns
+// the ones that by took over before and that are not needed any more.
+func (s *Store) duePings(ctx context.Context, tx *sql.Tx, names []string, by string, ahead time.Duration, presence func(Process) (Presence, error)) (due, stale []duePing, err error) {
 	now := s.now()
 	for _, name := range names {
 		v, waits, err := s.waiting(ctx, tx, name, presence)
@@ -577,7 +614,7 @@ func (s *Store) duePings(ctx context.Context, tx *sql.Tx, names []string, by str
 		}
 		p := duePing{name, v, v.next(now)}
 		switch {
-		case waits && !v.State.taken(by, now) && p.at <= now+pingAhead.Milliseconds():
+		case waits && !v.State.taken(by, now) && p.at <= now+ahead.Milliseconds():
 			due = append(due, p)
 		case by != "" && v.State.By == by:
 			stale = append(stale, p)
@@ -588,15 +625,15 @@ func (s *Store) duePings(ctx context.Context, tx *sql.Tx, names []string, by str
 }
 
 // PingsDue lists the members for which a process should be started that pings them. It is cheap
-// without any ping.
-func (s *Store) PingsDue(ctx context.Context) ([]string, error) {
+// without any ping. ahead is 0 or PingAhead.
+func (s *Store) PingsDue(ctx context.Context, ahead time.Duration) ([]string, error) {
 	names, err := s.wakeNames()
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
 	var due []duePing
 	err = s.checked(ctx, s.read, func(tx *sql.Tx, presence func(Process) (Presence, error)) (err error) {
-		due, _, err = s.duePings(ctx, tx, names, "", presence)
+		due, _, err = s.duePings(ctx, tx, names, "", ahead, presence)
 		return err
 	})
 	names = nil
@@ -615,10 +652,10 @@ type PingJob struct {
 	Wait time.Duration
 }
 
-// ClaimPing takes over the next ping that is due now or soon. by names the process. While it has a ping
+// ClaimPing takes over the next ping that is due now or within ahead. by names the process. While it has a ping
 // nobody else gets the same one. It passes over the members in except. The result is nil when there is
 // nothing to do.
-func (s *Store) ClaimPing(ctx context.Context, by string, except ...string) (*PingJob, error) {
+func (s *Store) ClaimPing(ctx context.Context, by string, ahead time.Duration, except ...string) (*PingJob, error) {
 	names, err := s.wakeNames()
 	names = slices.DeleteFunc(names, func(name string) bool { return slices.Contains(except, name) })
 	if err != nil || len(names) == 0 {
@@ -627,7 +664,7 @@ func (s *Store) ClaimPing(ctx context.Context, by string, except ...string) (*Pi
 	var job *PingJob
 	err = s.checked(ctx, s.write, func(tx *sql.Tx, presence func(Process) (Presence, error)) error {
 		job = nil
-		due, stale, err := s.duePings(ctx, tx, names, by, presence)
+		due, stale, err := s.duePings(ctx, tx, names, by, ahead, presence)
 		if err != nil {
 			return err
 		}

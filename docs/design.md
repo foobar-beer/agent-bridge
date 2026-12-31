@@ -335,7 +335,7 @@ There is no daemon. The process that stores a message starts `agent-bridge wake 
 goes on when the sender ends. The sender waits at most 1 second to say what came of it. In a sandbox with its own PID
 namespace that process ends with the sender, so it waits up to 5 seconds there. The message is stored before, so a
 ping never makes sending fail. `send`, `reply`, `thread continue` and the terminal app do this. The arguments of that
-process are always the same two words. When the owner sends in the app and quits at once, the app starts that process
+process are always the same words. When the owner sends in the app and quits at once, the app starts that process
 before it ends.
 
 `wake run` takes over a ping in the write lock of the database, so two senders cannot send it twice. Several pings
@@ -345,13 +345,16 @@ it is stopped, others can take the ping over 30 seconds later.
 A ping can be missed, for example because the sender sits in a sandbox without a network or because its processes
 are killed when it ends. Then the next one sends it that notices: any later `send`, `reply` or `thread continue`,
 any running watcher and the open terminal app. The last two look every 2 seconds on Linux and every 10 seconds on
-macOS. A member that they cannot reach is tried less and less often, at most 10 minutes apart. The others are
-pinged as usual.
+macOS. They start `wake run --now`, which takes only what is due at that moment and then ends. So a ping that is
+planned for later never holds up a notification or the ping of another member. A member that they cannot reach is
+tried less and less often, at most 10 minutes apart. The others are pinged as usual.
 
 This is not covered:
 
 - When nobody sends anything, no watcher runs and the app is closed, a missed ping and a repetition stay out. So the
   member should still check its inbox on its own now and then. `wake run` can also be started by a timer.
+- The first version with pings knows no commands and no notifications. While its watcher or app still runs, it leaves
+  both alone and a newer program has to do them.
 - Programs of version 0.1.0 know no pings. Their messages cause one as soon as a newer program notices them. An
   `inbox` with such a program does not count as a look.
 - When a process is killed after it sent a ping and before it stored that, the member gets a second one.
@@ -370,6 +373,10 @@ Each member with a ping or a proposal has a file `wake/NAME.json` in the data di
 the state of its ping. The file has mode 0600 and the directory 0700. When other users can open one of them, the ping
 is not used and the message names the `chmod` that helps. No output contains the secret or more of the URL than its
 host. They are files and no table, because a new schema version would end the running watchers of an older program.
+
+A proposed command is in `wake/NAME.proposal`. The first version with pings would drop it from the other file, because
+it writes back only what it knows. A confirmed command is in `NAME.json`. That version refuses to use such a file and
+never writes it.
 
 An agent runs under the same user account and could read or change the file. The rule that only the owner manages
 pings stops mistakes, see [Trust](#trust).
@@ -394,6 +401,8 @@ default. `notify off` switches it off and `notify test` shows one.
 - What the owner sees anyway gives no notification: while the terminal app has the focus or a watcher of the owner
   runs. A message that is shown counts as notified, like one from a watcher.
 - Nothing settles the entry in the list but the rules under [Model](#model). A closed notification changes nothing.
+- One process shows all notifications that wait. It renews its claim before each of them, because a slow desktop can
+  take 5 seconds for one. Others take over 10 seconds after it was stopped.
 - `notify.json` holds the switch, the newest message and the pauses that were shown, the numbers of the last
   notifications and the terminal app with the focus. It is a file for the same reason as the pings and is written under
   the same lock. Messages that are older than a minute when it is created give no notification.

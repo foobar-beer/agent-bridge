@@ -19,8 +19,8 @@ import (
 const noticesName = "notify.json"
 
 const (
-	// noticeLease is how long a process that shows the notices may take. After it others assume that it
-	// was stopped.
+	// noticeLease is how long a process may take for one notice, see KeepNotices. It has to be longer than
+	// notify.Timeout. After it others assume that the process was stopped.
 	noticeLease = 10 * time.Second
 	// firstNotice is how old a message may be when the first program that knows notices sees it.
 	firstNotice = time.Minute
@@ -252,6 +252,19 @@ func (s *Store) ownerSees(ctx context.Context, tx *sql.Tx, v noticeFile, presenc
 		}
 		return state, err
 	})
+}
+
+// KeepNotices prolongs a claim before the next notice of it. It returns false when another process has
+// taken the notices over meanwhile.
+func (s *Store) KeepNotices(ctx context.Context, by string) (bool, error) {
+	mine := false
+	err := s.updateNotices(ctx, func(_ *sql.Tx, v *noticeFile) error {
+		if mine = v.By == by; mine {
+			v.At = s.now()
+		}
+		return nil
+	})
+	return mine, err
 }
 
 func ownerNotice(ctx context.Context, tx *sql.Tx, id int64) (OwnerNotice, error) {
