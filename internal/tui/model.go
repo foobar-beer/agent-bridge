@@ -77,6 +77,7 @@ type model struct {
 	form   *form
 	roster roster
 	help   bool
+	guide  help
 	ask    *question
 
 	drafts map[string]store.Draft
@@ -247,6 +248,8 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 		if m.at == inMembers {
 			m.membersKey("") // the cursor finds its line again
 		}
+	case copyFailedMsg:
+		m.warn("The text could not be copied: %v", msg.err)
 	case removalMsg:
 		m.onRemoval(msg)
 	case doneMsg:
@@ -345,16 +348,15 @@ func (m *model) quit() tea.Cmd {
 
 func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
-	if m.help {
-		m.help = false
-		return nil
-	}
 	m.notice, m.failed = "", false
+	if m.help {
+		return m.helpKey(msg)
+	}
 	if m.ask != nil {
 		return m.answer(key)
 	}
 	if key == "f1" || key == "?" && !m.writing() {
-		m.help = true
+		m.help, m.guide.open = true, false
 		return nil
 	}
 	switch {
@@ -398,6 +400,9 @@ func (m *model) writing() bool {
 }
 
 func (m *model) toEditor(msg tea.Msg) tea.Cmd {
+	if m.help && m.guide.asking != nil {
+		return m.nameEdit(msg)
+	}
 	if m.help || m.ask != nil || m.sending {
 		return nil
 	}

@@ -1,18 +1,16 @@
-package tui
+package text
 
 import (
 	"regexp"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/foobar-beer/agent-bridge/internal/text"
 )
 
-// row is one line on the screen. Code keeps its spaces and has its own colour.
-type row struct {
-	text string
-	code bool
+// Row is one line on the screen. Code keeps its spaces and has its own colour.
+type Row struct {
+	Text string
+	Code bool
 }
 
 var (
@@ -22,12 +20,12 @@ var (
 	lead = regexp.MustCompile(`^[ >]*([-*+] +|[0-9]{1,3}[.)] +)?`)
 )
 
-// wrapBody breaks a Markdown body into lines that fit. Prose breaks at spaces, code breaks exactly at
+// Wrap breaks a Markdown body into lines that fit. Prose breaks at spaces, code breaks exactly at
 // the edge. Nothing is left out except the spaces at a break in prose.
-func wrapBody(body string, width int, m ansi.Method) []row {
-	var rows []row
+func Wrap(body string, width int, m ansi.Method) []Row {
+	var rows []Row
 	open := ""
-	for _, line := range strings.Split(strings.TrimRight(text.Clean(body), "\n"), "\n") {
+	for _, line := range strings.Split(strings.TrimRight(Clean(body), "\n"), "\n") {
 		line = expandTabs(line, m)
 		mark := fence.FindStringSubmatch(line)
 		code := open != "" || mark != nil
@@ -39,8 +37,8 @@ func wrapBody(body string, width int, m ansi.Method) []row {
 			open = ""
 		}
 		if code {
-			for _, part := range breakLine(line, width, m, false) {
-				rows = append(rows, row{part, true})
+			for _, part := range BreakLine(line, width, m, false) {
+				rows = append(rows, Row{part, true})
 			}
 			continue
 		}
@@ -49,13 +47,13 @@ func wrapBody(body string, width int, m ansi.Method) []row {
 			indent = ""
 		}
 		hang := strings.Repeat(" ", len(indent))
-		for i, part := range breakLine(line[len(indent):], width-len(indent), m, true) {
+		for i, part := range BreakLine(line[len(indent):], width-len(indent), m, true) {
 			if i == 0 {
 				part = indent + part
 			} else {
 				part = hang + part
 			}
-			rows = append(rows, row{part, false})
+			rows = append(rows, Row{part, false})
 		}
 	}
 	return rows
@@ -75,8 +73,8 @@ func expandTabs(s string, m ansi.Method) string {
 	return b.String()
 }
 
-// breakLine breaks one line. With words it prefers to break at spaces.
-func breakLine(s string, width int, m ansi.Method, words bool) []string {
+// BreakLine breaks one line. With words it prefers to break at spaces.
+func BreakLine(s string, width int, m ansi.Method, words bool) []string {
 	var parts []string
 	start, space, used, sinceSpace := 0, -1, 0, 0
 	for i := 0; i < len(s); {

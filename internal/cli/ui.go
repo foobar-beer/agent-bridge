@@ -1,9 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"flag"
+	"fmt"
 	"os"
+	"os/exec"
+	"runtime"
+	"strings"
 
 	"github.com/charmbracelet/x/term"
 
@@ -11,6 +16,25 @@ import (
 	"github.com/foobar-beer/agent-bridge/internal/identity"
 	"github.com/foobar-beer/agent-bridge/internal/tui"
 )
+
+// copyText helps where a terminal does not take a text for the clipboard from a program. tmux ignores that
+// by default and passes it on only when it is asked itself. The Terminal app of macOS does not know it.
+func (c *call) copyText(ctx context.Context, text string) error {
+	var cmd *exec.Cmd
+	switch {
+	case c.Getenv("TMUX") != "":
+		cmd = exec.CommandContext(ctx, "tmux", "load-buffer", "-w", "-")
+	case runtime.GOOS == "darwin" && c.Getenv("SSH_CONNECTION") == "":
+		cmd = exec.CommandContext(ctx, "pbcopy")
+	default:
+		return nil
+	}
+	cmd.Stdin = strings.NewReader(text)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s: %w: %s", cmd.Args[0], err, bytes.TrimSpace(out))
+	}
+	return nil
+}
 
 func ui(*flag.FlagSet) runner {
 	return func(ctx context.Context, c *call, args []string) error {
@@ -36,6 +60,7 @@ func ui(*flag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
-		return tui.Run(ctx, tui.Options{Store: c.store, Owner: owner, In: c.Stdin, Out: out, Now: c.Now, MembersEvery: c.Table.PollInterval()})
+		return tui.Run(ctx, tui.Options{Store: c.store, Owner: owner, In: c.Stdin, Out: out, Now: c.Now, MembersEvery: c.Table.PollInterval(),
+			Copy: c.copyText})
 	}
 }

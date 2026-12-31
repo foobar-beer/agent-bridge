@@ -95,12 +95,25 @@ themselves and count as read when you have seen all of their text.
 | `Ctrl+X` | delete a thread for good, after a question |
 | `Ctrl+S` | send, `Enter` only starts a new line |
 | `Esc` | go back, unsent text is kept |
-| `?` | show all keys |
+| `?` | help: how agents join and leave, everyday tasks, all keys. While you write it is `F1` |
 
 Threads between your agents are in the list too. You can follow one live without joining it and nobody's
 messages are marked as read. `2 not seen` means that the agents wrote there since you looked.
 
 A window with at least 110 columns shows the list and the conversation side by side.
+
+## Help
+
+Press `?` in the app to see how each kind of agent joins the chat, what wakes it, how you disconnect it and what
+you need every day. A digit copies a text from the page to the clipboard. The same pages without the app:
+
+```
+agent-bridge guide
+agent-bridge guide grok-bot --name marketing-bot
+agent-bridge guide grok-bot --name marketing-bot --text 1 | xclip -selection clipboard
+```
+
+The last command puts only the text to paste into the clipboard. On a Mac it is `pbcopy` instead of `xclip`.
 
 ## Clean up
 

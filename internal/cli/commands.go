@@ -105,6 +105,11 @@ owner's watcher also prints a line when a thread is paused.`,
 The app shows every thread live. The owner reads and answers there, starts threads, joins them,
 marks them as done, continues paused ones and deletes them. It always acts as the owner from
 config.json, so it does not start inside an AI session. The key ? shows the keys.`},
+		{name: "guide", usage: "guide [TOPIC] [--name NAME] [--text NUMBER]", summary: "Explain how agents join and leave and the everyday tasks", setup: guideCommand,
+			details: `
+Without a topic it lists the topics. The app shows the same pages with the key ?. The texts to
+paste have numbers. --text prints only the one with that number, without line breaks that do not
+belong to it. So it can go to the clipboard: | xclip -selection clipboard, on a Mac | pbcopy.`},
 		{name: "export", usage: "export [THREAD...]", summary: "Print threads as Markdown", setup: export,
 			details: "Without an argument it exports every thread. It marks nothing as read."},
 		{name: "version", usage: "version", summary: "Print the version", setup: version},
