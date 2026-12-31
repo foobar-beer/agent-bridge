@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -312,8 +313,10 @@ func TestRemovingAMemberDeletesItsSecret(t *testing.T) {
 	a, _ := w.join("alpha"), w.join("beta")
 	w.setPing("beta")
 	w.setPing("alpha")
+	// The question names the ping, also without unread mail.
+	r := w.remove(RemoveRequest{Name: "beta"})
+	w.same("what would go", []any{r.Removed, r.Members[0].Ping, r.Members[0].Unread}, []any{false, PingActive, 0})
 	w.start(a, "beta")
-	w.same("removed", w.remove(RemoveRequest{Name: "beta"}).Removed, false)
 	w.same("due after the question", w.due(), true)
 	w.same("removed", w.remove(RemoveRequest{Name: "beta", Confirmed: true}).Removed, true)
 	files, err := os.ReadDir(filepath.Join(w.dir, wakeDir))
@@ -367,9 +370,9 @@ func (w *world) status(name string) string {
 	w.check(err)
 	infos, err := w.PingInfos(w.Context(), w.owner)
 	w.check(err)
-	for i, m := range members {
+	for _, m := range members {
 		if m.Name == name {
-			info := infos[i]
+			info := infos[slices.IndexFunc(infos, func(p PingInfo) bool { return p.Member == name })]
 			w.same("status in both lists", []any{info.Member, info.Status, info.Proposed != ""}, []any{name, m.Ping, m.PingProposed})
 			return fmt.Sprint(m.Ping, " ", m.PingProposed)
 		}
@@ -487,4 +490,31 @@ func TestABrokenPingLeavesTheOthersAlone(t *testing.T) {
 	job, err := w.ClaimPing(w.Context(), "p", "delta")
 	w.check(err)
 	w.same("job without delta", job == nil, true)
+}
+
+func TestRemovingAllThatAreAwayKeepsWhoIsPinged(t *testing.T) {
+	w := newWorld(t, nil)
+	ctx := w.Context()
+	names := []string{"away", "pinged", "proposed", "replaced"}
+	for i, name := range names {
+		w.joinAt(name, 10+i, false)
+	}
+	w.setPing("pinged")
+	w.setPing("replaced")
+	w.propose(w.get("proposed"), "https://example.com/hook")
+	_, err := w.Join(ctx, JoinRequest{Name: "replaced", Session: &SessionKey{"test", "other"}, Process: Process{PID: 20}})
+	w.check(err)
+
+	// A proposal and a stopped ping are lost only after a question.
+	r := w.remove(RemoveRequest{})
+	w.same("removed without a confirmation", r.Removed, false)
+	w.same("kept", r.Pinged, []string{"pinged"})
+	var lost []string
+	for _, m := range r.Members {
+		lost = append(lost, fmt.Sprint(m.Name, " ", m.Ping, " ", m.PingProposed))
+	}
+	w.same("what would go", lost, []string{"away off false", "proposed off true", "replaced stopped false"})
+	w.same("removed", w.remove(RemoveRequest{Confirmed: true}).Removed, true)
+	w.same("members", w.names(), []string{"owner", "pinged"})
+	w.same("status", w.status("pinged"), "active false")
 }

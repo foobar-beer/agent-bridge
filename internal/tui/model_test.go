@@ -122,6 +122,18 @@ func (s *screen) send(msg tea.Msg) {
 	s.do(cmd)
 }
 
+// step runs what is held and holds what follows from it.
+func (s *screen) step() {
+	s.Helper()
+	held := s.held
+	s.held = nil
+	for _, cmd := range held {
+		if msg := cmd(); msg != nil {
+			s.send(msg)
+		}
+	}
+}
+
 func (s *screen) release() {
 	s.Helper()
 	held := s.held
@@ -547,19 +559,38 @@ func TestTheAppPingsAlsoWhenTheOwnerQuits(t *testing.T) {
 	s.shows("A ping waits for you, m shows it")
 	s.press("m")
 	s.shows("ping", "beta proposed a wake URL", "agent-bridge wake set beta --as owner")
+	s.press("ctrl+a")
+	s.shows("Away, but kept because a ping still wakes them: beta.")
+	s.press("down", "ctrl+x")
+	s.shows("Remove from the mailbox?", "beta, away, 1 unread message, its ping is deleted")
+	s.press("n")
 	s.press("esc", "enter", "r")
 	s.write("text")
 	s.press("ctrl+s")
 	s.shows("Sent m2. No watcher, so not woken: alpha A ping for beta is on its way")
 
+	// The app ends while the ping after a message is on its way.
+	s.press("r")
+	s.write("more")
+	s.hold = true
+	s.press("ctrl+s")
+	s.step()
+	s.press("esc", "q")
+	s.shows("Finishing")
+	s.release()
+	s.same("the app ended after a message", s.quit, true)
+	s.same("requests for pings", s.pinged, []string{"alpha beta", "alpha beta"})
+
+	s.start()
+	s.pinged = nil
 	// Continuing a thread wakes too, also when the app ends right after it.
-	s.press("esc", "d", "y")
+	s.press("d", "y")
 	s.hold = true
 	s.press("c", "y", "q")
 	s.shows("Finishing")
 	s.release()
 	s.same("the app ended", s.quit, true)
-	s.same("requests for pings", s.pinged, []string{"alpha beta", "alpha beta owner"})
+	s.same("requests for pings", s.pinged, []string{"alpha beta owner"})
 }
 
 func TestUnsentTextIsKept(t *testing.T) {
@@ -980,7 +1011,7 @@ func TestTheAnswerCountsOnlyForWhatWasShown(t *testing.T) {
 		s.press("m", "ctrl+a")
 		process(s, "beta", 5)
 		s.press("y")
-		s.shows("Nothing was removed, because beta came back or was removed")
+		s.shows("Nothing was removed, because beta came back, got a ping or was removed")
 		s.same("a question without members", s.ask == nil, true)
 		s.same("beta is still there", s.member("beta").Name, "beta")
 	})

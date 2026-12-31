@@ -15,7 +15,7 @@ const present = "instr(m.name, ' ') = 0"
 
 // RemoveRequest says who has to go.
 type RemoveRequest struct {
-	// Name is one member. Without it every member whose session is away goes.
+	// Name is one member. Without it every member whose session is away goes, unless a ping wakes it.
 	Name string
 	// WithThreads also deletes every thread the members take part in.
 	WithThreads bool
@@ -36,6 +36,9 @@ type RemovedMember struct {
 	Name     string   `json:"name"`
 	Presence Presence `json:"presence"`
 	Unread   int      `json:"unread"`
+	// Ping is not off when a ping is deleted with the member, PingProposed says the same of a proposal.
+	Ping         PingStatus `json:"ping"`
+	PingProposed bool       `json:"ping_proposed"`
 }
 
 // Removal is what a request removes.
@@ -45,12 +48,14 @@ type Removal struct {
 	Members []RemovedMember `json:"members"`
 	// Threads are the ones that members take part in. They are deleted only with WithThreads.
 	Threads []Thread `json:"threads"`
+	// Pinged are members that are away and stay all the same, because a ping still wakes them.
+	Pinged []string `json:"kept_with_ping,omitempty"`
 }
 
 // NeedsConfirmation says that more than an unused name would be lost.
 func (r Removal) NeedsConfirmation(withThreads bool) bool {
 	return withThreads && len(r.Threads) > 0 || slices.ContainsFunc(r.Members, func(m RemovedMember) bool {
-		return m.Unread > 0 || m.Presence == Live || m.Presence == Unknown
+		return m.Unread > 0 || m.Presence == Live || m.Presence == Unknown || m.Ping != PingOff || m.PingProposed
 	})
 }
 
@@ -80,6 +85,7 @@ func (s *Store) Remove(ctx context.Context, by Member, req RemoveRequest) (Remov
 			owner   bool
 			bound   bool
 			process Process
+			session SessionKey
 			unread  int
 			// Its watchers: the one of its session and the one that names it.
 			watchers [2]struct {
@@ -88,9 +94,10 @@ func (s *Store) Remove(ctx context.Context, by Member, req RemoveRequest) (Remov
 			}
 		}
 		found, err := collect(ctx, tx, func(r *sql.Rows) (v candidate, err error) {
-			return v, r.Scan(&v.id, &v.name, &v.owner, &v.bound, &v.process.PID, &v.process.Start, &v.unread,
+			return v, r.Scan(&v.id, &v.name, &v.owner, &v.bound, &v.process.PID, &v.process.Start, &v.session.Client, &v.session.ID, &v.unread,
 				&v.watchers[0].pid, &v.watchers[0].start, &v.watchers[1].pid, &v.watchers[1].start)
 		}, `SELECT m.id, m.name, m.is_owner, s.member_id IS NOT NULL, coalesce(s.pid, 0), coalesce(s.pid_start, ''),
+				coalesce(s.client, ''), coalesce(s.session_id, ''),
 				(SELECT count(*) FROM deliveries d WHERE d.member_id = m.id AND d.read_at IS NULL),
 				w.pid, w.pid_start, n.pid, n.pid_start
 			FROM members m LEFT JOIN sessions s ON s.member_id = m.id
@@ -130,7 +137,12 @@ func (s *Store) Remove(ctx context.Context, by Member, req RemoveRequest) (Remov
 			if req.Name == "" && (state == Live || state == Unknown) {
 				continue
 			}
-			res.Members = append(res.Members, RemovedMember{c.id, c.name, state, c.unread})
+			ping, proposed := s.pingToLose(c.name, c.session)
+			if req.Name == "" && ping == PingActive {
+				res.Pinged = append(res.Pinged, c.name)
+				continue
+			}
+			res.Members = append(res.Members, RemovedMember{c.id, c.name, state, c.unread, ping, proposed})
 		}
 
 		threads := map[int64]bool{}

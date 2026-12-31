@@ -52,7 +52,7 @@ func TestTheRequestIsSignedAndSaysNothing(t *testing.T) {
 		t.Errorf("the signature is %s", got)
 	}
 	m := hook("")
-	if res := m.Do(t.Context()); res != (Result{Accepted, "HTTP 200"}) {
+	if res := m.Do(t.Context()); res != (Result{Accepted, "HTTP 200", 200}) {
 		t.Fatalf("the result is %+v", res)
 	}
 	r := <-requests

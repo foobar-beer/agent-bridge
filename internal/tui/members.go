@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -94,7 +95,7 @@ func (m *model) onRemoval(msg removalMsg) {
 // confirmRemoval asks for exactly what res names. why explains a question that comes back.
 func (m *model) confirmRemoval(req store.RemoveRequest, res store.Removal, why string) {
 	if len(res.Members) == 0 {
-		m.say("No session is away.")
+		m.say("%s", cmp.Or(text.KeptWithPing(res.Pinged), "No session is away."))
 		return
 	}
 	withThreads := req.WithThreads && len(res.Threads) > 0
@@ -111,6 +112,9 @@ func (m *model) confirmRemoval(req store.RemoveRequest, res store.Removal, why s
 	for _, v := range res.Members {
 		gone[v.Name] = true
 		lines = append(lines, "  "+text.Leaving(v))
+	}
+	if kept := text.KeptWithPing(res.Pinged); kept != "" {
+		lines = append(lines, kept)
 	}
 	first := &question{lines: slices.Clone(lines), after: after, yes: m.removal(req)}
 	if n := len(res.Threads); n > 0 {
@@ -185,8 +189,12 @@ func (m *model) viewMembers(width, height int) []string {
 	lines = append(lines, faint.Render(columns("NAME", "CLIENT", "SESSION", "WATCHER", "UNREAD", "LAST SEEN")))
 	var notices []string
 	for _, v := range agents {
-		if notice := text.PingNotice(v); notice != "" {
-			notices = append(notices, m.fit(notice, width), m.fit(fmt.Sprintf("  In a terminal: %s wake set %s --as %s", app.Name, v.Name, m.me.Name), width))
+		notice, todo := text.PingNotice(v)
+		if notice != "" {
+			notices = append(notices, m.fit(notice, width))
+		}
+		if todo {
+			notices = append(notices, m.fit(fmt.Sprintf("  In a terminal: %s wake set %s --as %s", app.Name, v.Name, m.me.Name), width))
 		}
 	}
 	at, room := m.memberAt(agents), max(1, height-len(lines)-2-len(notices))

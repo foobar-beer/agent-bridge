@@ -35,15 +35,19 @@ const (
 
 func wakeUp(fs *flag.FlagSet) runner {
 	bearer := fs.Bool("bearer", false, "for set: send the secret itself instead of a signature")
-	newURL := fs.Bool("new-url", false, "for set: ask for a URL although the member proposed one")
+	sign := fs.Bool("sign", false, "for set: sign the request again after --bearer")
+	newURL := fs.Bool("new-url", false, "for set: ask for a URL although one is known")
 	url := fs.String("url", "", "not accepted, the URL is asked for or read from standard input")
 	return func(ctx context.Context, c *call, args []string) error {
 		if len(args) == 0 {
 			args = []string{"show"}
 		}
 		action, args := args[0], args[1:]
-		if (*bearer || *newURL) && action != "set" {
-			return usagef("--bearer and --new-url belong to wake set")
+		if (*bearer || *sign || *newURL) && action != "set" {
+			return usagef("--bearer, --sign and --new-url belong to wake set")
+		}
+		if *bearer && *sign {
+			return usagef("use either --bearer or --sign")
 		}
 		// Arguments can be read by other programs and stay in the history of the shell.
 		if *url != "" {
@@ -79,7 +83,7 @@ func wakeUp(fs *flag.FlagSet) runner {
 		}
 		switch action {
 		case "set":
-			return c.setPing(ctx, m, args[0], *bearer, *newURL)
+			return c.setPing(ctx, m, args[0], *bearer, *sign, *newURL)
 		case "test":
 			return c.testPing(ctx, m, args[0])
 		case "off":
@@ -128,14 +132,34 @@ func (c *call) proposePing(ctx context.Context, m store.Member) error {
 	return nil
 }
 
-func (c *call) setPing(ctx context.Context, owner store.Member, name string, bearer, newURL bool) error {
+func (c *call) setPing(ctx context.Context, owner store.Member, name string, bearer, sign, newURL bool) error {
 	proposed, err := c.store.ProposedPing(ctx, owner, name)
 	if err != nil {
 		return err
 	}
-	method := wake.Method{Type: wake.Webhook, Bearer: bearer, URL: proposed}
-	if term.IsTerminal(c.Stdin.Fd()) {
-		if proposed == "" || newURL {
+	inTerminal := term.IsTerminal(c.Stdin.Fd())
+	var in []string
+	if !inTerminal {
+		in = c.lines()
+	}
+	// The owner rarely has the URL at hand, so the one in use stays unless there is another one.
+	method := wake.Method{Type: wake.Webhook, URL: proposed}
+	current, err := c.store.PingMethod(ctx, owner, name)
+	if active := err == nil; active && proposed == "" && !newURL {
+		method = current
+	} else if active {
+		method.Bearer = current.Bearer
+	}
+	if bearer || sign {
+		method.Bearer = bearer
+	}
+	known := method.URL != "" && !newURL
+	switch {
+	case method.Secret != "" && (bearer || sign) && len(in) == 0:
+		// Only the use of the secret changes.
+	case inTerminal:
+		switch {
+		case !known:
 			if method.URL, err = c.hidden("Wake URL of " + name + " (not shown): "); err != nil {
 				return err
 			}
@@ -143,35 +167,38 @@ func (c *call) setPing(ctx context.Context, owner store.Member, name string, bea
 				return usagef("%v", err)
 			}
 			fmt.Fprintf(c.Stderr, "The host is %s\n", method.Target())
-		} else {
+		case proposed != "":
 			fmt.Fprintf(c.Stderr, "%s proposed a wake URL at %s\n", name, method.Target())
+		default:
+			fmt.Fprintf(c.Stderr, "The URL at %s stays, --new-url asks for another one.\n", method.Target())
 		}
 		if method.Secret, err = c.hidden("Secret for " + name + " (not shown): "); err != nil {
 			return err
 		}
-	} else {
-		switch in := c.lines(); {
-		case len(in) == 2:
-			method.URL, method.Secret = in[0], in[1]
-		case len(in) == 1 && proposed != "" && !newURL:
-			method.Secret = in[0]
-		case proposed != "":
-			return usagef("standard input needs the secret for the URL that %s proposed, or two lines, first another URL and then its secret", name)
-		default:
-			return usagef("standard input needs two lines, first the URL and then the secret. In a terminal the command asks for them")
-		}
+	case len(in) == 2:
+		method.URL, method.Secret = in[0], in[1]
+	case len(in) == 1 && known:
+		method.Secret = in[0]
+	case known:
+		return usagef("standard input needs the secret for the URL that %s proposed or has, or two lines, first another URL and then its secret", name)
+	default:
+		return usagef("standard input needs two lines, first the URL and then the secret. In a terminal the command asks for them")
 	}
 	if wake.CheckURL(method.Secret) == nil {
 		return usagef("the secret is a web address, so it is probably the URL. Nothing was changed")
 	}
+	return c.storePing(ctx, owner, name, method, proposed)
+}
+
+func (c *call) storePing(ctx context.Context, owner store.Member, name string, method wake.Method, proposed string) error {
 	if err := c.store.SetPing(ctx, owner, name, method, proposed); err != nil {
 		return err
 	}
 	if c.json {
-		return writeJSON(c.Stdout, map[string]any{"member": name, "type": method.Type, "target": method.Target(), "auth": auth(bearer)})
+		return writeJSON(c.Stdout, map[string]any{"member": name, "type": method.Type, "target": method.Target(), "auth": auth(method.Bearer)})
 	}
 	how := "It is signed with the secret."
-	if bearer {
+	if method.Bearer {
 		how = "It carries the secret itself."
 	}
 	fmt.Fprintf(c.Stdout, `%s is pinged at %s when mail waits for it and it has no watcher.
@@ -236,8 +263,11 @@ func (c *call) testPing(ctx context.Context, owner store.Member, name string) er
 	res := method.Do(ctx)
 	if res.Outcome != wake.Accepted {
 		hint := ""
-		if res.Outcome == wake.Refused && !method.Bearer {
-			hint = ". When the service does not accept the signature, set the ping again with --bearer"
+		switch {
+		case res.Denied() && !method.Bearer:
+			hint = ". The service may not accept the signature. This sends the secret itself instead and keeps the URL: " + c.wakeCommand("set", name) + " --bearer"
+		case res.Denied():
+			hint = ". The secret may be wrong. This asks for it again and keeps the URL: " + c.wakeCommand("set", name)
 		}
 		return fmt.Errorf("the ping for %s did not work: %s%s", name, res.Detail, hint)
 	}
@@ -274,7 +304,7 @@ func (c *call) showPings(ctx context.Context, owner store.Member) error {
 	}
 	printPings(c.Stdout, list)
 	for _, p := range list {
-		if p.Proposed != "" || p.Status == store.PingStopped {
+		if p.Proposed != "" || p.Status == store.PingStopped && p.Client != "" {
 			fmt.Fprintf(c.Stdout, "Set it with: %s\n", c.wakeCommand("set", p.Member))
 		}
 	}
@@ -389,6 +419,7 @@ func (c *call) ping(ctx context.Context, members []string, since time.Time) []st
 type catchUp struct {
 	running <-chan error
 	tried   []string
+	since   time.Time
 	// waits holds the members that could not be reached from here, so that one of them does not hold up
 	// the others.
 	waits map[string]pause
@@ -407,10 +438,16 @@ func (u *catchUp) run(ctx context.Context, c *call) {
 		select {
 		case err := <-u.running:
 			u.running = nil
+			var failed []store.Ping
+			if err != nil {
+				failed, _ = c.store.Pings(ctx, u.tried, u.since)
+				failed = slices.DeleteFunc(failed, func(p store.Ping) bool { return p.State != store.PingFailed && p.State != store.PingStarted })
+			}
 			for _, name := range u.tried {
 				w := u.waits[name]
 				delete(u.waits, name)
-				if err != nil {
+				// The others in the same process were pinged.
+				if slices.ContainsFunc(failed, func(p store.Ping) bool { return p.Member == name }) {
 					if time.Since(w.until) > missLongest {
 						w.misses = 0 // a trouble of long ago
 					}
@@ -430,8 +467,8 @@ func (u *catchUp) run(ctx context.Context, c *call) {
 		return
 	}
 	// Without a new process there is nothing to do but to try again later.
+	u.tried, u.since = due, c.Now()
 	u.running, _ = c.Start(c.home, "wake", "run")
-	u.tried = due
 }
 
 func printNotes(w io.Writer, pings []store.Ping) {

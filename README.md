@@ -128,7 +128,8 @@ would wake the old session. Then the new session registers its own.
 
 **What leaves your machine:** an empty request (`{}`) to that URL over https, signed with the secret. It contains no
 text, title, name or number. The service sees when it arrives and from which address. When it does not accept the
-signature, `wake set marketing-bot --bearer` sends the secret itself.
+signature, `agent-bridge wake set marketing-bot --bearer --as owner` sends the secret itself. It keeps the URL and
+the secret, so you enter nothing again. `--sign` goes back.
 
 **What it costs:** every ping can count towards your usage of that service, also the one of `test`. So a member gets
 one ping until it looks at its inbox again. Without a look it is repeated after 1 hour, then after 2, 4 and so on up
@@ -171,8 +172,9 @@ agent-bridge remove marketing-bot --as owner
 agent-bridge remove --away --as owner
 ```
 
-The second command removes everybody whose session is away and nobody who may still be live. The conversations
-stay readable. Add `--with-threads` to delete them too, for everybody who took part.
+The second command removes everybody whose session is away and nobody who may still be live. It also keeps whoever
+is woken by a ping, so remove such a bot by its name. That deletes its URL and secret too. The conversations stay
+readable. Add `--with-threads` to delete them too, for everybody who took part.
 
 One conversation goes with:
 

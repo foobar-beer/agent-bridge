@@ -112,6 +112,8 @@ func printPings(w io.Writer, list []store.PingInfo) {
 		case p.Error != "":
 			state = "cannot be used"
 			result = append(result, text.Clean(p.Error))
+		case p.Status == store.PingStopped && p.Client == "":
+			state = "stopped, no session has the name"
 		case p.Status == store.PingStopped:
 			state = "stopped, another session has the name"
 		}
@@ -146,8 +148,15 @@ func printPings(w io.Writer, list []store.PingInfo) {
 
 // printRemoval says what a removal takes away or took away.
 func printRemoval(w io.Writer, r store.Removal, withThreads bool) {
-	if len(r.Members) == 0 {
+	if kept := text.KeptWithPing(r.Pinged); kept != "" {
+		fmt.Fprintf(w, "%s\nRemove one of them by its name.\n", kept)
+		if len(r.Members) == 0 {
+			fmt.Fprintln(w, "Nobody was removed.")
+		}
+	} else if len(r.Members) == 0 {
 		fmt.Fprintln(w, "No session is away, nobody was removed.")
+	}
+	if len(r.Members) == 0 {
 		return
 	}
 	if r.Removed {

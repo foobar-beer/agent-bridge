@@ -79,7 +79,7 @@ func (m Method) post(ctx context.Context) Result {
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.URL, strings.NewReader(body))
 	if err != nil {
-		return Result{Unreachable, "the URL cannot be used"}
+		return Result{Outcome: Unreachable, Detail: "the URL cannot be used"}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", app.Name)
@@ -105,17 +105,17 @@ func (m Method) post(ctx context.Context) Result {
 			reason = fmt.Sprintf("nothing came within %s", Timeout)
 		}
 		if sent.Load() {
-			return Result{Unanswered, "no answer: " + reason}
+			return Result{Outcome: Unanswered, Detail: "no answer: " + reason}
 		}
-		return Result{Unreachable, "no connection: " + reason}
+		return Result{Outcome: Unreachable, Detail: "no connection: " + reason}
 	}
 	resp.Body.Close()
 	status := fmt.Sprintf("HTTP %d", resp.StatusCode)
 	switch resp.StatusCode / 100 {
 	case 2:
-		return Result{Accepted, status}
+		return Result{Accepted, status, resp.StatusCode}
 	case 3:
-		return Result{Refused, status + ", a redirect is not followed"}
+		return Result{Refused, status + ", a redirect is not followed", resp.StatusCode}
 	}
-	return Result{Refused, status}
+	return Result{Refused, status, resp.StatusCode}
 }

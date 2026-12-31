@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/foobar-beer/agent-bridge/internal/app"
 	"github.com/foobar-beer/agent-bridge/internal/identity"
@@ -55,12 +56,12 @@ error names the command to use.`,
 			details: `
 Only the owner can do that. A removed member is in no list and gets no messages. Its conversations
 stay readable. A session that joins under the name later starts with an empty mailbox. --away
-removes every member whose session is away and never one that is live or maybe live.
---with-threads also deletes every conversation the members take part in, for everybody.
+removes every member whose session is away. It leaves out whoever is live, maybe live or woken by
+a ping. --with-threads also deletes every conversation the members take part in, for everybody.
 
 Without --yes the command only says what would go when something would be lost: conversations,
-unread messages or the name of a session that may still be live. That list is no promise: --yes
-acts on what it finds when it runs and prints what it removed and deleted.`,
+unread messages, a ping or the name of a session that may still be live. That list is no promise:
+--yes acts on what it finds when it runs and prints what it removed and deleted.`,
 			caller: true, setup: remove,
 		},
 		{name: "who", usage: "who", summary: "List the members and whether they can be woken", caller: true, setup: who},
@@ -102,22 +103,24 @@ owner's watcher also prints a line when a thread is paused.`,
 		},
 		{
 			name:    "wake",
-			usage:   "wake [show] | wake set NAME [--new-url] [--bearer] | wake test NAME | wake off NAME | wake propose | wake run",
+			usage:   "wake [show] | wake set NAME [--new-url] [--bearer | --sign] | wake test NAME | wake off NAME | wake propose | wake run",
 			summary: "Ping a member without a watcher through a webhook",
 			details: `
 Only the owner can set, test, show and switch off a ping. It is off until then. A member can propose
 its own wake URL with propose, which reads it from standard input. Nothing is sent to it before the
 owner confirms it with set.
 
-set asks for the URL and the secret without showing them. It takes the URL that the member proposed,
-unless --new-url is given. Outside of a terminal it reads two lines from standard input, the URL and
-the secret, or only the secret for a proposed URL. Both are stored in a file that only you can read.
+set asks for the URL and the secret without showing them. It takes the URL that the member proposed
+or that its ping has already, unless --new-url is given. Outside of a terminal it reads two lines
+from standard input, the URL and the secret, or only the secret for a known URL. Both are stored in
+a file that only you can read.
 off also declines a proposal. When another session takes the name, its ping stops until you set it
 again.
 
 The request goes to the URL over https when mail waits for a member that has no watcher. It contains
-no text, title, name or number. It is signed with the secret (X-Hub-Signature-256). --bearer sends
-the secret itself instead.
+no text, title, name or number. It is signed with the secret (X-Hub-Signature-256). set with
+--bearer sends the secret itself instead and --sign goes back. Both ask for nothing when the member
+has an active ping and no new URL waits.
 
 Every ping can count towards your usage of the service, also the one of wake test. So a member gets
 one ping until it looks at its inbox again. When it does not look, the ping is repeated after 1
@@ -167,7 +170,7 @@ func join(fs *flag.FlagSet) runner {
 
 		s, reason, err := c.joining(*noSession)
 		if err != nil {
-			return cannotJoin(err, req)
+			return cannotJoin(err, req, c.Now())
 		}
 		if reason == "" {
 			k := key(s)
@@ -232,7 +235,7 @@ func (c *call) joining(noSession bool) (identity.Session, string, error) {
 
 // cannotJoin explains what to do when there may be a session that could not be determined. A join
 // without it would look like a success and nobody would ever be woken.
-func cannotJoin(err error, req store.JoinRequest) error {
+func cannotJoin(err error, req store.JoinRequest, now time.Time) error {
 	var unknown *identity.UnknownError
 	if !errors.As(err, &unknown) {
 		return err
@@ -243,9 +246,9 @@ func cannotJoin(err error, req store.JoinRequest) error {
 		takeOver = " --take-over"
 	}
 	if unknown.Unpublished {
-		// With the name as the session id the name is protected like any other.
-		return &identity.UnknownError{Reason: fmt.Sprintf("%s Use the name as the session id and add --as %s to every later command, also to watch. To join run: %s join %[2]s --client %[4]s --session %[2]s%[5]s",
-			message, req.Name, app.Name, unknown.Client, takeOver)}
+		// With a session id of its own the name is protected like any other.
+		return &identity.UnknownError{Reason: fmt.Sprintf("%s Use the name with the time as the session id and add --as %s to every later command, also to watch. To join run: %s join %[2]s --client %[4]s --session %[5]s%[6]s",
+			message, req.Name, app.Name, unknown.Client, store.NewSessionID(req.Name, now), takeOver)}
 	}
 	if unknown.Client != "" {
 		message += fmt.Sprintf(" If you know the session id, add --client %s --session ID.", unknown.Client)
@@ -340,10 +343,10 @@ func who(*flag.FlagSet) runner {
 		}
 		printMembers(c.Stdout, members, me.Name)
 		for _, m := range members {
-			if notice := text.PingNotice(m); notice != "" {
+			if notice, todo := text.PingNotice(m); notice != "" {
 				fmt.Fprintln(c.Stdout, notice)
 				// An agent must not get the owner's command served, it could just run it.
-				if c.resolver().PlainTerminal() {
+				if todo && c.resolver().PlainTerminal() {
 					fmt.Fprintf(c.Stdout, "  %s\n", c.wakeCommand("set", m.Name))
 				}
 			}

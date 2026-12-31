@@ -40,16 +40,18 @@ func Watcher(m store.MemberStatus) string {
 	return map[store.Presence]string{store.Live: "yes", store.Unknown: "maybe", store.NoSession: "no"}[m.Watcher]
 }
 
-// PingNotice says what the owner has to do about the ping of a member. It is empty when there is
-// nothing to do.
-func PingNotice(m store.MemberStatus) string {
+// PingNotice says what the owner should know about the ping of a member, or nothing. todo is true when
+// the owner can set it now.
+func PingNotice(m store.MemberStatus) (notice string, todo bool) {
 	switch {
 	case m.PingProposed:
-		return m.Name + " proposed a wake URL. It is not used before the owner confirms it."
+		return m.Name + " proposed a wake URL. It is not used before the owner confirms it.", true
+	case m.Ping == store.PingStopped && m.Presence == store.NoSession:
+		return "The ping of " + m.Name + " is stopped, because no session has the name now.", false
 	case m.Ping == store.PingStopped:
-		return "The ping of " + m.Name + " is stopped, because another session has the name now."
+		return "The ping of " + m.Name + " is stopped, because another session has the name now.", true
 	}
-	return ""
+	return "", false
 }
 
 // Ping tells a sender what became of the ping of a recipient.
@@ -128,7 +130,21 @@ func Leaving(m store.RemovedMember) string {
 	if m.Unread > 0 {
 		s += ", " + Count(m.Unread, "unread message")
 	}
+	if m.Ping != store.PingOff {
+		s += ", its ping is deleted with the URL and the secret"
+	}
+	if m.PingProposed {
+		s += ", its proposed wake URL is deleted"
+	}
 	return s
+}
+
+// KeptWithPing says who is away and was left out of a removal. It is empty without anybody.
+func KeptWithPing(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	return "Away, but kept because a ping still wakes them: " + strings.Join(names, ", ") + "."
 }
 
 // Conversation describes a thread that is being deleted with the members in gone.
@@ -151,7 +167,7 @@ func Meanwhile(before, after store.Removal) string {
 	var news []string
 	for _, b := range before.Members {
 		if !slices.ContainsFunc(after.Members, func(a store.RemovedMember) bool { return a.Name == b.Name }) {
-			news = append(news, b.Name+" came back or was removed")
+			news = append(news, b.Name+" came back, got a ping or was removed")
 		}
 	}
 	for _, a := range after.Members {
@@ -170,6 +186,9 @@ func Meanwhile(before, after store.Removal) string {
 				state = "without a session now"
 			}
 			news = append(news, a.Name+" is "+state)
+		}
+		if b := before.Members[i]; b.Ping != a.Ping || b.PingProposed != a.PingProposed {
+			news = append(news, "the ping of "+a.Name+" changed")
 		}
 		if before.Members[i].Unread != a.Unread {
 			news = append(news, fmt.Sprintf("%s has %s now", a.Name, Count(a.Unread, "unread message")))

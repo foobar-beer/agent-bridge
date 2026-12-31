@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -169,9 +170,9 @@ func TestJoinNeedsASessionOrAReason(t *testing.T) {
 			_, command, _ := strings.Cut(failure.Message, "run: ")
 			want := "agent-bridge join helper --no-session"
 			if c.parent == inGrokBot {
-				want = "agent-bridge join helper --client grok-bot --session helper"
+				want = "agent-bridge join helper --client grok-bot --session helper-20"
 			}
-			if command != want {
+			if command = strings.TrimSpace(command); command != want && (c.parent != inGrokBot || !strings.HasPrefix(command, want)) {
 				t.Fatalf("the command is %q", command)
 			}
 			if code, _, errOut := s.run(strings.Fields(command)[1:]...); code != 0 {
@@ -191,11 +192,11 @@ func TestJoinNeedsASessionOrAReason(t *testing.T) {
 		t.Errorf("--no-session with a session: exit code %d", code)
 	}
 	for parent, want := range map[int]string{
-		inGrokBot: "run: agent-bridge join helper --client grok-bot --session helper --take-over\n",
-		inClaude:  "run: agent-bridge join helper --no-session --take-over\n",
+		inGrokBot: `run: agent-bridge join helper --client grok-bot --session helper-\d{8}-\d{4} --take-over\n$`,
+		inClaude:  `run: agent-bridge join helper --no-session --take-over\n$`,
 	} {
 		s.parent = parent
-		if _, _, errOut := s.run("join", "helper", "--take-over"); !strings.HasSuffix(errOut, want) {
+		if _, _, errOut := s.run("join", "helper", "--take-over"); !regexp.MustCompile(want).MatchString(errOut) {
 			t.Errorf("with --take-over the error is %q", errOut)
 		}
 	}

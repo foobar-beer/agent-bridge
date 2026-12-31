@@ -271,6 +271,21 @@ func TestSendingNeverFailsOrWaitsLongBecauseOfAPing(t *testing.T) {
 	if out := s.ok("wake", "show", "--as", "owner"); !strings.Contains(out, "failed at") || !strings.Contains(out, "HTTP 401") || strings.Contains(out, "hidden") {
 		t.Errorf("the owner reads:\n%s", out)
 	}
+	// The answer names the command that sends the secret itself. It needs nothing else.
+	hint := bridge + " wake set receiver --as owner --bearer"
+	if r := s.run(1, bridge, "wake", "test", "receiver", "--as", "owner"); !strings.Contains(r.errOut, strings.TrimPrefix(hint, filepath.Dir(bridge)+"/")) {
+		t.Errorf("the owner reads %q", r.errOut)
+	}
+	s.pings(1, startup)
+	s.runAll(0, strings.Fields(hint))
+	s.answer(500)
+	if r := s.run(1, bridge, "wake", "test", "receiver", "--as", "owner"); strings.Contains(r.errOut, "--bearer") {
+		t.Errorf("the owner reads %q", r.errOut)
+	}
+	if r := s.next(); r.Header.Get("Authorization") != "Bearer "+hookSecret || r.URL.Path != hookPath {
+		t.Errorf("after the change the request is %s %v", r.URL.Path, r.Header)
+	}
+	s.answer(401)
 
 	// The service does not answer. The process that sends the ping goes on after the sender ended.
 	s.answer(0)

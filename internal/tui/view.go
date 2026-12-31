@@ -158,7 +158,7 @@ func (m *model) status() string {
 	case m.loadFail != "":
 		return alert.Render(oneLine(m.loadFail))
 	}
-	if m.at == inList && slices.ContainsFunc(m.members, func(v store.MemberStatus) bool { return text.PingNotice(v) != "" }) {
+	if m.at == inList && slices.ContainsFunc(m.members, func(v store.MemberStatus) bool { _, todo := text.PingNotice(v); return todo }) {
 		return bold.Render("A ping waits for you, m shows it") + faint.Render("  enter open  n new  ? keys  q quit")
 	}
 	hints := "enter open  n new  b everybody  m members  d done  c continue  ? keys  q quit"

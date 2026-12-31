@@ -53,7 +53,7 @@ func TestRemoveKeepsTheConversationsAndFreesTheName(t *testing.T) {
 	// Unread messages need a confirmation.
 	r := w.remove(RemoveRequest{Name: "beta"})
 	w.same("removed without a confirmation", r.Removed, false)
-	w.same("what would go", r.Members, []RemovedMember{{b.ID, "beta", Away, 1}})
+	w.same("what would go", r.Members, []RemovedMember{{b.ID, "beta", Away, 1, PingOff, false}})
 	w.same("members", w.names(), []string{"alpha", "beta", "owner"})
 	w.same("removed", w.remove(RemoveRequest{Name: "beta", Confirmed: true}).Removed, true)
 	w.same("members", w.names(), []string{"alpha", "owner"})
@@ -137,7 +137,7 @@ func TestTheBulkRemovalTakesOnlyWhoIsAway(t *testing.T) {
 		}
 	}
 	r := w.remove(RemoveRequest{Confirmed: true})
-	w.same("removed", r.Members, []RemovedMember{{away.ID, "away-one", Away, 0}})
+	w.same("removed", r.Members, []RemovedMember{{away.ID, "away-one", Away, 0, PingOff, false}})
 	w.same("members", w.names(), []string{"away-two", "live-one", "no-session", "owner", "unknown-one"})
 	w.onCheck = nil
 	w.same("a second time", w.remove(RemoveRequest{Confirmed: true}).Removed, false)

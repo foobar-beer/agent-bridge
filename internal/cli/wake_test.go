@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/foobar-beer/agent-bridge/internal/wake"
 )
 
 const wakeURL, wakeSecret = "https://127.0.0.1:1/hook/half-of-it", "other-half"
@@ -68,6 +70,20 @@ func TestTheOwnerManagesPings(t *testing.T) {
 	if got := strings.Join(started, "|"); got != "wake run|wake run" {
 		t.Errorf("the started processes are %q", got)
 	}
+
+	// Only the way of signing changes, nothing is asked.
+	s.input = ""
+	run(0, "It carries the secret itself", "wake", "set", "bot", "--bearer", "--as", "owner")
+	run(0, "https://127.0.0.1:1/… with the secret", "wake", "--as", "owner")
+	run(0, "It is signed with the secret", "wake", "set", "bot", "--sign", "--as", "owner")
+	run(2, "either --bearer or --sign", "wake", "set", "bot", "--sign", "--bearer", "--as", "owner")
+	run(2, "needs the secret", "wake", "set", "bot", "--as", "owner")
+	run(2, "needs two lines", "wake", "set", "bot", "--new-url", "--bearer", "--as", "owner")
+	// A new secret needs no URL either.
+	s.input = wakeSecret + "-2"
+	run(0, "bot is pinged at https://127.0.0.1:1/…", "wake", "set", "bot", "--as", "owner")
+
+	run(0, "bot, no session, 3 unread messages, its ping is deleted with the URL and the secret", "remove", "bot", "--as", "owner")
 
 	run(0, "are deleted here", "wake", "off", "bot", "--as", "owner")
 	run(0, "had no ping", "wake", "off", "bot", "--as", "owner")
@@ -136,6 +152,30 @@ func TestCatchingUpBacksOff(t *testing.T) {
 	if strings.Join(u.tried, " ") != "second" {
 		t.Errorf("a process was started for %q", u.tried)
 	}
+
+	// One process reaches the second one and not the first one. Only that one waits.
+	result <- nil
+	u.waits["bot"] = pause{until: time.Now()}
+	u.run(context.Background(), c)
+	if strings.Join(u.tried, " ") != "bot second" {
+		t.Fatalf("a process was started for %q", u.tried)
+	}
+	for _, r := range []struct {
+		name    string
+		outcome wake.Outcome
+	}{{"bot", wake.Unreachable}, {"second", wake.Accepted}} {
+		if _, err := c.store.ClaimPing(t.Context(), "p", map[string]string{"bot": "second", "second": "bot"}[r.name]); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.store.FinishPing(t.Context(), "p", r.name, wake.Result{Outcome: r.outcome}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result <- miss
+	u.run(context.Background(), c)
+	if _, waits := u.waits["second"]; waits || time.Until(u.waits["bot"].until) <= 0 {
+		t.Errorf("these wait: %+v", u.waits)
+	}
 }
 
 func TestABotProposesItsURL(t *testing.T) {
@@ -173,4 +213,16 @@ func TestABotProposesItsURL(t *testing.T) {
 	run(shell, "", "The ping of bot is stopped", "who")
 	// The owner enters both by hand.
 	run(shell, "https://localhost/half\n"+wakeSecret, "bot is pinged at https://localhost/…", "wake", "set", "bot", "--as", "owner")
+
+	// Nobody has the name after a leave, so there is nothing to set.
+	run(inGrokBot, "", "bot has no session now", "leave", "--as", "bot")
+	for _, args := range [][]string{{"who"}, {"wake", "--as", "owner"}} {
+		if out := run(shell, "", "no session has the name", args...); strings.Contains(out, "wake set") {
+			t.Errorf("%q suggests a ping for nobody:\n%s", args, out)
+		}
+	}
+	s.input = ""
+	if code, _, errOut := s.run("wake", "test", "bot", "--as", "owner"); code != 6 || !strings.Contains(errOut, "no session has the name") {
+		t.Errorf("exit code %d: %s", code, errOut)
+	}
 }

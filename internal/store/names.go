@@ -3,6 +3,7 @@ package store
 import (
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -97,6 +98,10 @@ func checkBody(body string) error {
 	}
 	return nil
 }
+
+// NewSessionID suggests a session id for a client that publishes none. With the time in it a new session
+// under the same name is not taken for the one before.
+func NewSessionID(name string, now time.Time) string { return name + "-" + now.Format("20060102-1504") }
 
 func checkSession(key SessionKey) error {
 	if len(key.Client) > maxName || !kebab.MatchString(key.Client) {

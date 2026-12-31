@@ -99,13 +99,15 @@ and announces nothing until that joins again.
 `--with-threads` also deletes every thread that the members take part in, for everybody in it. `--away` stands for
 all members whose session is away. A member that is live or maybe live is never among them. A member with a
 running watcher counts as live here, whatever is known about its session. A member without a session has to be
-named, because it may be used with `--as`.
+named, because it may be used with `--as`. A member with an active ping has to be named too. It can still be woken
+while it is away and its URL and secret could not be brought back. `--away` says whom it left out for that reason.
 
-The ping of a member goes with it, including the secret. Whoever joins under the name later has none.
+The ping of a member goes with it, including the secret. Whoever joins under the name later has none. The question
+before a removal names the ping and also a proposed URL.
 
 Without `--yes` the command changes nothing when something would be lost. That is a conversation, an unread
-message or the name of a session that may still be live. It says what would go, with the threads and the others in
-them. That list is no promise. `--yes` works out everything again and acts on what it finds at that moment. It
+message, a ping, a proposed wake URL or the name of a session that may still be live. It says what would go, with
+the threads and the others in them. That list is no promise. `--yes` works out everything again and acts on what it finds at that moment. It
 prints the name of every member that it removed and the number and title of every thread that it deleted. The
 same holds for `thread delete`.
 
@@ -168,8 +170,9 @@ success there would believe that it joined and nobody would ever wake it. The er
 
 A name without a session is not protected, so any session can join under it without `--take-over`.
 
-Grok Bot publishes no session id. Its rule is `join NAME --client grok-bot --session NAME` and then `--as NAME`
-in every command. The name serves as the session id, so it is protected like any other. After a restart of Grok
+Grok Bot publishes no session id. Its rule is `join NAME --client grok-bot --session NAME-DATE` and then
+`--as NAME` in every command, with the date and time of the join in place of DATE. That serves as the session id,
+so the name is protected like any other and a new session is not taken for the one before. After a restart of Grok
 Bot the first command with `--as NAME` records the new process. Only a command that runs inside Grok Bot does
 that. The same goes for `AGENT_BRIDGE_AS` and for any other client that publishes no session id.
 
@@ -234,8 +237,10 @@ of its own. A ping that is slow or broken does not hold up the others.
 
 A bot knows its URL and not its secret. `wake propose` stores the URL of the calling member as a proposal. Nothing is
 ever sent to it. The owner confirms it with `wake set NAME`, which shows the member and the host and asks for the
-secret. Without a proposal, or with `--new-url`, it asks for the URL too. A member has to join before. Outside of a
-terminal it reads the URL and the secret as two lines from standard input, or only the secret for a proposed URL.
+secret. Without a proposal the URL of the active ping stays. When there is none, or with `--new-url`, it asks for
+the URL too. With `--bearer` or `--sign` an active ping only changes how it uses its secret and nothing is asked,
+unless a proposal waits. A member has to join before. Outside of a
+terminal it reads the URL and the secret as two lines from standard input, or only the secret for a known URL.
 There is no flag for either, because the arguments of a process and the history of a shell can be read. What a bot
 or a person puts into the own shell command, as with `echo URL |`, is out of reach of the program.
 
@@ -253,10 +258,13 @@ ping is stopped, because it would wake the wrong session. `join` tells the new s
 owner. The mail that waits is not forgotten. It causes a ping after the owner has set the new one. A proposal of the
 session before is void. When the first session gets its name back, its ping works again.
 
+When nobody has the name after `leave`, there is no session to set a ping for. The lists say so and suggest no
+command.
+
 Grok Bot publishes no session id, so two of its sessions can join with the same one. Then only `--take-over` shows
 that it is a new session, which stops the ping too. Without it the program cannot see the difference. So `join` says
-that there is a ping and asks a new session to repeat the command with `--take-over`. The text for a new bot in the
-README avoids this, because its session id contains the time.
+that there is a ping and asks a new session to repeat the command with `--take-over`. The command that the
+program and its texts name for Grok Bot avoids this, because its session id contains the time.
 
 ### What leaves the machine
 
@@ -297,7 +305,8 @@ and forgets the failures. `wake test` sends one request in any case and changes 
 There is no daemon. The process that stores a message starts `agent-bridge wake run` as a process of its own, which
 goes on when the sender ends. The sender waits at most 1 second to say what came of it. The message is stored
 before, so a ping never makes sending fail. `send`, `reply`, `thread continue` and the terminal app do this. The
-arguments of that process are always the same two words.
+arguments of that process are always the same two words. When the owner sends in the app and quits at once, the app
+starts that process before it ends.
 
 `wake run` takes over a ping in the write lock of the database, so two senders cannot send it twice. Several pings
 go out at the same time. It waits up to 2 minutes when a ping is due only then and checks again before it sends. When
@@ -306,7 +315,8 @@ it is stopped, others can take the ping over 30 seconds later.
 A ping can be missed, for example because the sender sits in a sandbox without a network or because its processes
 are killed when it ends. Then the next one sends it that notices: any later `send`, `reply` or `thread continue`,
 any running watcher and the open terminal app. The last two look every 2 seconds on Linux and every 10 seconds on
-macOS. When their attempts reach no network they try less and less often, at most 10 minutes apart.
+macOS. A member that they cannot reach is tried less and less often, at most 10 minutes apart. The others are
+pinged as usual.
 
 This is not covered:
 

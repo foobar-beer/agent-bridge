@@ -6,6 +6,7 @@ package wake
 import (
 	"context"
 	"fmt"
+	"net/http"
 )
 
 // Type is a way to wake a member. The values are stored and part of the JSON output.
@@ -70,12 +71,19 @@ func (o Outcome) Sent() bool { return o == Accepted || o == Unanswered }
 type Result struct {
 	Outcome Outcome
 	Detail  string
+	// Status is the HTTP status of an answer.
+	Status int
+}
+
+// Denied says that the other side did not accept the signature or the secret.
+func (r Result) Denied() bool {
+	return r.Status == http.StatusUnauthorized || r.Status == http.StatusForbidden
 }
 
 // Do wakes the member once.
 func (m Method) Do(ctx context.Context) Result {
 	if err := m.Check(); err != nil {
-		return Result{Unreachable, err.Error()}
+		return Result{Outcome: Unreachable, Detail: err.Error()}
 	}
 	return m.post(ctx)
 }
