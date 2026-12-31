@@ -201,6 +201,35 @@ func TestOnePingUntilTheMemberLooks(t *testing.T) {
 	}
 }
 
+// A command costs no paid request, so two of them only have to join the messages that arrive together.
+func TestACommandMayFollowSoon(t *testing.T) {
+	w := newWorld(t, nil)
+	a, b := w.join("alpha"), w.join("beta")
+	w.check(second(w.SetPing(w.Context(), w.owner, "beta", wake.Method{Type: wake.Command, Args: []string{"/bin/true"}}, wake.Method{})))
+	next := func() string {
+		t.Helper()
+		job, err := w.ClaimPing(w.Context(), "p")
+		w.check(err)
+		if job == nil {
+			return ""
+		}
+		return job.Wait.String()
+	}
+	w.start(a, "beta")
+	w.same("the first", next(), "0s")
+	w.finish("p", "beta", wake.Accepted)
+	w.clock = w.clock.Add(time.Minute)
+	w.post(a, 1)
+	w.same("without a look", next(), "")
+	w.look(b)
+	w.post(a, 1)
+	w.same("a minute later", next(), "0s")
+	w.finish("p", "beta", wake.Accepted)
+	w.look(b)
+	w.post(a, 1)
+	w.same("at once", next(), "5s")
+}
+
 func TestAPauseHoldsBackPingsToo(t *testing.T) {
 	w := newWorld(t, func(c *config.Config) { c.Pause.Messages = 3 })
 	a, b := w.join("alpha"), w.join("beta")

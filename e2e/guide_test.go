@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,13 +24,15 @@ var foreign = regexp.MustCompile(`^(gh api repos/|codex --|claude plugin |grok p
 var quoted = regexp.MustCompile("`((?:echo 'URL' \\| )?agent-bridge [^`]*)`")
 
 // Every command in the guide runs against the real program, so that the help stays right when a command
-// changes. NAME is marketing-bot and OTHER is launch-bot.
+// changes. NAME is marketing-bot and OTHER is launch-bot. The texts of a page share a mailbox and run in
+// their order, as the owner uses them.
 func TestTheCommandsOfTheGuideWork(t *testing.T) {
 	topics := parseJSON[struct {
 		Topics []guideTopic `json:"topics"`
 	}](t, newBox(t).ok("guide", "--name", "marketing-bot", "--json")).Topics
 	used := map[string]bool{}
 	for _, topic := range topics {
+		var steps []func(*guidePage)
 		for _, text := range topic.Texts {
 			body := strings.ReplaceAll(text.Text, "OTHER", "launch-bot")
 			var commands []string
@@ -39,11 +42,9 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 					commands = append(commands, m[1])
 				}
 			case text.Kind == "file" && strings.HasPrefix(body, "[{"):
-				t.Run(topic.Topic, func(t *testing.T) {
-					b := newBox(t)
-					b.configure("{}")
-					must(os.WriteFile(filepath.Join(b.home, "clients.json"), []byte(body), 0o600))
-					b.ok("who")
+				steps = append(steps, func(p *guidePage) {
+					must(os.WriteFile(filepath.Join(p.home, "clients.json"), []byte(body), 0o600))
+					p.ok("who")
 				})
 			case text.Kind == "file":
 				if !strings.Contains(body, "[sandbox_workspace_write]\nwritable_roots = [\"/") {
@@ -64,8 +65,19 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 					used["wake "+words[2]] = true
 				}
 			}
-			t.Run(topic.Topic, func(t *testing.T) { runGuide(newBox(t), topic.Topic, text.Kind == "say", commands) })
+			steps = append(steps, func(p *guidePage) { p.text(text.Kind == "say", commands) })
 		}
+		if len(steps) == 0 {
+			continue
+		}
+		t.Run(topic.Topic, func(t *testing.T) {
+			p := &guidePage{box: newBox(t), topic: topic.Topic}
+			p.service = p.box.newService()
+			p.member("launch-bot")
+			for _, step := range steps {
+				step(p)
+			}
+		})
 	}
 	for _, c := range []string{"join", "leave", "remove", "who", "send", "reply", "inbox", "read", "ack", "thread", "watch", "ui", "export", "version",
 		"wake propose", "wake set", "wake test", "wake show", "wake off"} {
@@ -75,67 +87,90 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 	}
 }
 
-// runGuide runs the commands of one text one after the other. What the owner says to an agent runs inside
-// of a client, the rest in a plain terminal. The wake URL is one of the test. On the page of Codex a
-// command takes its place, which does nothing here.
-func runGuide(b box, topic string, agent bool, commands []string) {
-	b.t.Helper()
-	b.member("launch-bot")
-	var s *service
-	if strings.Contains(strings.Join(commands, "\n"), "agent-bridge wake ") {
-		s = b.newService()
-	}
-	run := func(line string) {
-		b.t.Helper()
-		if s != nil {
-			line = strings.ReplaceAll(line, "'URL'", "'"+s.URL+hookPath+"'")
-		}
-		words := strings.Fields(line[strings.Index(line, "agent-bridge "):])
-		switch words[1] {
-		case "ui":
-			p := b.pane(80, 24)
-			p.press(line, "Enter")
-			p.shows("Launch copy")
-		case "watch":
-			b.watch(bridge, words[1:]...).expect(startup, 1, 2)
-		default:
-			args := []string{"sh", "-c", "cd " + b.t.TempDir() + " && " + line}
-			if agent {
-				args = inClaude("c1", args...)
-			}
-			if topic == "codex" && strings.Contains(line, "wake set") {
-				args[2] += " --yes"
-			}
-			cmd := b.command(args[0], args[1:]...)
-			if words[1] == "wake" && words[2] == "set" && !strings.Contains(line, "--bearer") {
-				cmd.Stdin = strings.NewReader(hookSecret)
-			}
-			if r, err := exec1(cmd); err != nil || r.code != 0 {
-				b.t.Fatalf("%s: %v %+v", line, err, r)
-			}
-		}
-	}
-	if strings.HasPrefix(commands[0], "agent-bridge join ") {
-		run(commands[0])
+// guidePage is the mailbox of one page. The wake URL is one of the test.
+type guidePage struct {
+	box
+	service *service
+	topic   string
+	// joined says that marketing-bot has its name, woken that the owner confirmed how to wake it.
+	joined, woken bool
+	started       bool
+}
+
+// text runs the commands of one text one after the other. What the owner says to an agent runs inside of
+// a client, the rest in a plain terminal. Before that it does what the reader of the text has done already.
+func (p *guidePage) text(agent bool, commands []string) {
+	p.t.Helper()
+	first, all := commands[0], strings.Join(commands, "\n")
+	if strings.HasPrefix(first, "agent-bridge join ") {
+		p.run(agent, first)
 		commands = commands[1:]
-	} else {
-		b.runAll(0, inClaude("c1", bridge, "join", "marketing-bot"))
+	} else if !p.joined {
+		p.runAll(0, inClaude("c1", bridge, "join", "marketing-bot"))
 	}
-	if s != nil && !agent {
-		// The bot did its part. Only the first confirmation comes from the guide.
-		if topic == "codex" {
-			run("agent-bridge wake propose --as marketing-bot --command true")
-		} else {
-			run("echo 'URL' | agent-bridge wake propose --as marketing-bot")
+	p.joined = true
+	if !p.started {
+		p.started = true
+		p.send("--as", "launch-bot", "--to", "marketing-bot,owner", "--title", "Launch copy", "x")
+		p.send("--as", "launch-bot", "--thread", "t1", "y")
+	}
+	if !agent && strings.Contains(all, "agent-bridge wake ") {
+		// The agent has proposed something. On the page of Codex it is a command that does nothing here.
+		// A new kind of signature belongs to a ping that is confirmed already.
+		sets := strings.Contains(all, "wake set") && !strings.Contains(all, "--command") && !strings.Contains(all, "--bearer")
+		if p.woken && sets {
+			p.ok("wake", "off", "marketing-bot", "--as", "owner")
+			p.woken = false
 		}
-		if c := commands[0]; !strings.Contains(c, "wake set") || strings.Contains(c, "--bearer") {
-			run("agent-bridge wake set marketing-bot --as owner")
+		if !p.woken {
+			if p.topic == "codex" {
+				p.run(false, "agent-bridge wake propose --as marketing-bot --command true")
+			} else {
+				p.run(false, "echo 'URL' | agent-bridge wake propose --as marketing-bot")
+			}
+			if !sets {
+				p.run(false, "agent-bridge wake set marketing-bot --as owner")
+			}
+			p.woken = true
 		}
 	}
-	b.send("--as", "launch-bot", "--to", "marketing-bot,owner", "--title", "Launch copy", "x")
-	b.send("--as", "launch-bot", "--thread", "t1", "y")
 	for _, c := range commands {
-		run(c)
+		p.run(agent, c)
+	}
+	if strings.Contains(all, "agent-bridge leave") || strings.Contains(all, "agent-bridge remove") {
+		p.joined, p.woken = false, false
+	}
+}
+
+func (p *guidePage) run(agent bool, line string) {
+	p.t.Helper()
+	line = strings.ReplaceAll(line, "'URL'", "'"+p.service.URL+hookPath+"'")
+	words := strings.Fields(line[strings.Index(line, "agent-bridge "):])
+	switch words[1] {
+	case "ui":
+		pane := p.pane(80, 24)
+		pane.press(line, "Enter")
+		pane.shows("Launch copy")
+	case "watch":
+		w := p.watch(bridge, words[1:]...)
+		m := p.box.send("--as", "launch-bot", "--thread", "t1", "z")
+		for !strings.HasPrefix(w.next(startup), fmt.Sprintf("m%d ", m.ID)) {
+		}
+	default:
+		args := []string{"sh", "-c", "cd " + p.t.TempDir() + " && " + line}
+		if agent {
+			args = inClaude("c1", args...)
+		}
+		if p.topic == "codex" && strings.Contains(line, "wake set") {
+			args[2] += " --yes"
+		}
+		cmd := p.command(args[0], args[1:]...)
+		if words[1] == "wake" && words[2] == "set" && !strings.Contains(line, "--bearer") {
+			cmd.Stdin = strings.NewReader(hookSecret)
+		}
+		if r, err := exec1(cmd); err != nil || r.code != 0 {
+			p.t.Fatalf("%s: %v %+v", line, err, r)
+		}
 	}
 }
 

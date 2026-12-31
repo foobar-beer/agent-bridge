@@ -67,6 +67,7 @@ message, not even its title or its sender, ever goes into it. When the text arri
 owner, it has to say that it is an automatic notice and no approval.
 
 After it was woken the AI has to run `agent-bridge inbox`. Without that look it is not woken again for the next message.
+Two commands are at least 5 seconds apart and two requests to a wake URL 2 minutes.
 The rules for the time between two wake-ups are in the [design](design.md#when-a-member-is-pinged).
 
 ## In a sandbox

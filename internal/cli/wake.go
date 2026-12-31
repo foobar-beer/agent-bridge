@@ -421,7 +421,7 @@ func (c *call) showPings(ctx context.Context, owner store.Member) error {
 }
 
 // runPings sends the pings that are due, all at once, so that a slow one does not hold up the others.
-// For one that is due soon it waits, at most as long as two pings have to be apart. It fails when one
+// For one that is due soon it waits, as long as the store allows it. It fails when one
 // could not be sent, so that whoever started it can wait longer before the next try.
 func (c *call) runPings(ctx context.Context) error {
 	type result struct {

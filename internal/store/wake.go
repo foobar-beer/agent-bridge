@@ -25,8 +25,13 @@ const wakeDir = "wake"
 
 // The times between two pings of one member. Every ping can cost the owner money.
 const (
-	// pingGap is the shortest time between two pings.
+	// pingGap is the shortest time between two requests to a URL, which can be a paid service.
 	pingGap = 2 * time.Minute
+	// commandGap is the same for a command on this machine. It only joins messages that arrive together.
+	commandGap = 5 * time.Second
+	// pingAhead is how long a process waits for a ping that is due only later. It covers pingGap and the
+	// first try after an error.
+	pingAhead = 2 * time.Minute
 	// pingRepeat is the time until a member that does not look is pinged again. It doubles each time.
 	pingRepeat = time.Hour
 	// refusedRetry is the time after an answer that is an error. It doubles each time.
@@ -152,10 +157,13 @@ func doubled(d time.Duration, times int) int64 {
 }
 
 // next is the earliest time for a ping.
-func (s wakeState) next(now int64) int64 {
-	at := now
+func (v wakeFile) next(now int64) int64 {
+	s, at := v.State, now
 	if s.PingedAt != 0 {
 		wait := pingGap.Milliseconds()
+		if v.Method.Type == wake.Command {
+			wait = commandGap.Milliseconds()
+		}
 		if s.Ignored > 0 {
 			wait = doubled(pingRepeat, s.Ignored)
 		}
@@ -554,7 +562,7 @@ type duePing struct {
 	at   int64
 }
 
-// duePings lists the pings that by could send within pingGap, the first one first. It also returns the
+// duePings lists the pings that by could send within pingAhead, the first one first. It also returns the
 // ones that by took over before and that are not needed any more.
 func (s *Store) duePings(ctx context.Context, tx *sql.Tx, names []string, by string, presence func(Process) (Presence, error)) (due, stale []duePing, err error) {
 	now := s.now()
@@ -567,9 +575,9 @@ func (s *Store) duePings(ctx context.Context, tx *sql.Tx, names []string, by str
 			// One file that cannot be used does not stop the pings of the others.
 			continue
 		}
-		p := duePing{name, v, v.State.next(now)}
+		p := duePing{name, v, v.next(now)}
 		switch {
-		case waits && !v.State.taken(by, now) && p.at <= now+pingGap.Milliseconds():
+		case waits && !v.State.taken(by, now) && p.at <= now+pingAhead.Milliseconds():
 			due = append(due, p)
 		case by != "" && v.State.By == by:
 			stale = append(stale, p)
@@ -709,7 +717,7 @@ func (s *Store) Pings(ctx context.Context, members []string, since time.Time) ([
 			case err != nil:
 				list = append(list, Ping{Member: name, State: PingFailed, Detail: err.Error()})
 			default:
-				if p, ok := v.State.report(waits, since.UnixMilli(), s.now()); ok {
+				if p, ok := v.report(waits, since.UnixMilli(), s.now()); ok {
 					p.Member = name
 					list = append(list, p)
 				}
@@ -720,12 +728,13 @@ func (s *Store) Pings(ctx context.Context, members []string, since time.Time) ([
 	return list, err
 }
 
-func (s wakeState) report(waits bool, since, now int64) (Ping, bool) {
+func (v wakeFile) report(waits bool, since, now int64) (Ping, bool) {
+	s := v.State
 	ping := func(state PingState, at int64, detail string) (Ping, bool) {
 		t := toTime(at)
 		return Ping{State: state, At: &t, Detail: detail}, true
 	}
-	next := s.next(now)
+	next := v.next(now)
 	switch {
 	case s.PingedAt >= since && s.Outcome == wake.Accepted:
 		return ping(Pinged, s.PingedAt, s.Detail)

@@ -132,7 +132,8 @@ shows a command that a member proposed and asks before it uses it, or takes --ye
 
 Every ping can count towards your usage of the service, also the one of wake test. So a member gets
 one ping until it looks at its inbox again. When it does not look, the ping is repeated after 1
-hour, then after 2, 4 and so on up to 24 hours. Two pings are at least 2 minutes apart.
+hour, then after 2, 4 and so on up to 24 hours. Two requests to a URL are at least 2 minutes apart,
+two commands 5 seconds.
 
 run sends the pings that are due and needs no name. The program starts it by itself after a message.`,
 			caller: true, setup: wakeUp,

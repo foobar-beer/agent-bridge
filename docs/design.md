@@ -319,8 +319,9 @@ Every ping can cost the owner usage. So these rules keep them few:
   left unread causes no ping later. A look while the request is still on its way counts too.
 - A member that does not look is pinged again after 1 hour, then after 2, 4 and so on up to 24 hours. That happens
   only while mail still waits.
-- Two pings are at least 2 minutes apart. A message that comes in between waits for the rest of that time. When the
-  member looks before, there is no ping.
+- Two requests to a URL are at least 2 minutes apart, because the service can cost money. Two commands on this machine
+  are 5 seconds apart, which joins the messages that arrive together. A message that comes in between waits for the
+  rest of that time. When the member looks before, there is no ping.
 - After an answer that is an error the next try comes after 1 minute, then after 2, 4 and so on up to 24 hours.
   When nothing was sent, because there is no network or a sandbox blocks it, another process may try after 2 seconds.
 - A request without an answer counts like a ping, because it may have woken the member.
