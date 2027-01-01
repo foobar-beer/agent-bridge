@@ -169,10 +169,7 @@ main() {
 	: >"$tmp/log"
 	from_public || from_gh || from_token || {
 		cat "$tmp/log" >&2
-		# GitHub answers "not found" in both cases.
-		die "found nothing to install on $releases. Either $(missing)." \
-			"Or the repository is private and needs a login that can read it:" \
-			"run 'gh auth login' or set GH_TOKEN."
+		die "found nothing to install on $releases, $(missing)"
 	}
 	[ -f "$tmp/checksums.txt" ] || die "release $tag has no checksums.txt"
 	[ -f "$tmp/$archive" ] || die "release $tag has no $archive"

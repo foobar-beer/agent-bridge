@@ -501,7 +501,7 @@ func TestAFailedInstallChangesNothing(t *testing.T) {
 			m.github.private, m.github.newest = true, ""
 			m.env = []string{"GH_TOKEN=" + token}
 		}},
-		{"private without a login", "gh auth login", nil, func(m *machine) { m.github.private = true }},
+		{"private without a login", noRelease, nil, func(m *machine) { m.github.private = true }},
 		{"unsupported system", "no build for FreeBSD", nil, func(m *machine) { m.uname("FreeBSD", "amd64") }},
 		{"unsupported processor", "no build for riscv64", nil, func(m *machine) { m.uname("Linux", "riscv64") }},
 		{"program that does not run", "does not run on this system", nil, func(m *machine) {
