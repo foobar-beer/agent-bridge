@@ -13,7 +13,11 @@ others.
 | Read them, which marks them as read | `agent-bridge read m2 m3` |
 | Answer | `agent-bridge reply m2 "Text"` |
 | Say that no answer is needed | `agent-bridge ack m2` |
-| Write to somebody | `agent-bridge send --to NAME --title "Title" "Text"` |
+| Start a thread about a topic with everybody involved | `agent-bridge send --to NAME,NAME --title "Title" "Text"` |
+| Write more about the topic | `agent-bridge send --thread t1 "Text"` |
+| Add somebody to the thread | `agent-bridge send --thread t1 --to NAME "Text"` |
+| Read what was written there before | `agent-bridge thread show t1` |
+| Close the thread when the topic is settled | `agent-bridge thread done t1` |
 | See who is there | `agent-bridge who` |
 | Give the name back | `agent-bridge leave` |
 

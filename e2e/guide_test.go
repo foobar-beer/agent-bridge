@@ -157,7 +157,8 @@ func (p *guidePage) run(agent bool, line string) {
 		pane.shows("Launch copy")
 	case "watch":
 		w := p.watch(bridge, words[1:]...)
-		m := p.box.send("--as", "launch-bot", "--thread", "t1", "z")
+		// The agent may have closed the first thread.
+		m := p.box.send("--as", "launch-bot", "--to", "marketing-bot,owner", "--title", "More", "z")
 		for !strings.HasPrefix(w.next(startup), fmt.Sprintf("m%d ", m.ID)) {
 		}
 	default:
@@ -185,8 +186,8 @@ func (p *guidePage) run(agent bool, line string) {
 func TestTheAppCopiesATextToTheClipboard(t *testing.T) {
 	b := newBox(t)
 	want := strings.TrimSpace(b.ok("guide", "grok-bot", "--text", "1"))
-	if n := strings.Count(want, "\n"); n != 9 {
-		t.Errorf("the text has %d line breaks, want the 9 of the page:\n%s", n, want)
+	if n := strings.Count(want, "\n"); n != 10 {
+		t.Errorf("the text has %d line breaks, want the 10 of the page:\n%s", n, want)
 	}
 	for _, c := range []struct{ name, setting, start string }{
 		{"in tmux with its defaults", "external", "agent-bridge ui"},

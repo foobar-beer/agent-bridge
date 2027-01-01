@@ -741,6 +741,53 @@ func TestEverybodyMeansEverybodyWhenItIsSent(t *testing.T) {
 	s.same("participants", s.thread(1).Participants, []string{"alpha", "delta", "epsilon", "gamma", "owner", "zeta"})
 }
 
+func TestInviteAnAgentIntoAThread(t *testing.T) {
+	s := newScreen(t)
+	s.post("alpha", store.SendRequest{To: []string{"beta"}, Title: "Talk", Body: "the earlier text"})
+	s.start()
+
+	// Only those who do not take part yet are offered. The text names whoever is chosen.
+	s.press("i")
+	s.shows("Invite into t1 Talk", "You join too. Everybody in it gets this.", "To 0 of 1", "[ ] gamma", "Message", "I added you to this thread.")
+	s.hides("Title", "alpha (", "beta")
+	s.press("ctrl+s")
+	s.shows("Choose who receives the message.")
+	s.press("space")
+	s.shows("[x] gamma", "gamma: I added you to this thread.")
+	s.press("ctrl+s")
+	s.shows("t1 Talk", "you, alpha (live), beta (away), gamma (live)", "gamma: I added you", "Sent m2.")
+	s.same("participants", s.thread(1).Participants, []string{"alpha", "beta", "gamma", "owner"})
+	s.same("asked for pings of", s.pinged, []string{"alpha beta gamma"})
+
+	s.press("i")
+	s.shows("Nobody is left to invite, every agent takes part in t1 already.")
+
+	// From the conversation, with a text of the owner. It is kept until it is sent.
+	s.post("alpha", store.SendRequest{To: []string{"owner"}, Title: "Second", Body: "x"})
+	s.check(s.agents.Finish(t.Context(), s.member("alpha"), 2))
+	s.press("esc")
+	s.clock()
+	s.press("g", "enter", "i")
+	s.shows("Invite into t2 Second", "This reopens it.", "To 0 of 2", "[ ] beta", "[ ] gamma")
+	s.press("esc")
+	s.same("a text of the app is no draft", len(s.drafts), 0)
+	s.press("i", "a")
+	s.shows("beta and gamma: I added you")
+	s.press("tab")
+	s.write(" Look at m3 first.")
+	s.press("tab", "esc")
+	s.shows("Not sent. The text is kept, i continues it.")
+	s.check(s.saveDrafts())
+	s.start()
+	s.press("g", "i")
+	s.shows("Invite into t2", "To 2 of 2", "join in here.", "Look at m3 first.")
+	s.press("ctrl+s")
+	s.shows("t2 Second", "Look at m3 first.")
+	s.same("participants", s.thread(2).Participants, []string{"alpha", "beta", "gamma", "owner"})
+	s.same("state", s.thread(2).State, store.ThreadOpen)
+	s.same("drafts after sending", len(s.drafts), 0)
+}
+
 func TestTakePartWithoutWriting(t *testing.T) {
 	s := newScreen(t)
 	s.post("alpha", store.SendRequest{To: []string{"beta"}, Title: "Talk", Body: "x"})
@@ -1158,7 +1205,7 @@ func TestEveryStateFitsEverySize(t *testing.T) {
 		s.post("alpha", store.SendRequest{To: []string{"owner"}, Title: fmt.Sprintf("Thread %d", i), Body: "x"})
 	}
 	s.start()
-	states := [][]string{{}, {"enter"}, {"r"}, {"a", "enter", "b", "enter"}, {"esc", "d"}, {"n", "n", "esc", "?"}, {"enter", "1"}, {"n"}, {"esc", "?"}, {"esc", "esc", "n"}, {"tab"}, {"x", "tab"}, {"enter", "y"}, {"esc", "m"}, {"ctrl+x"}, {"t"}, {"x", "esc"}}
+	states := [][]string{{}, {"enter"}, {"r"}, {"a", "enter", "b", "enter"}, {"esc", "d"}, {"n", "n", "esc", "?"}, {"enter", "1"}, {"n"}, {"esc", "?"}, {"esc", "esc", "n"}, {"tab"}, {"x", "tab"}, {"enter", "y"}, {"esc", "m"}, {"ctrl+x"}, {"t"}, {"x", "esc"}, {"esc", "G", "i"}, {"space", "tab"}}
 	for _, keys := range states {
 		s.press(keys...)
 		for _, size := range [][2]int{{80, 24}, {40, 14}, {61, 17}, {109, 30}, {110, 24}, {200, 60}, {39, 24}, {80, 13}, {5, 2}} {
@@ -1185,6 +1232,7 @@ func TestEveryStateFitsEverySize(t *testing.T) {
 		}
 		s.resize(80, 24)
 	}
+	s.shows("Invite into t", "› Message")
 }
 
 func TestTheCursorIsWhereTheTextIs(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -31,12 +32,14 @@ type Delivery struct {
 }
 
 // SendRequest is a new message. Without ThreadID and ReplyTo it starts a thread and needs Title and
-// To. Otherwise To adds participants to the thread.
+// To. Otherwise To adds participants to the thread. An agent that names the title of an unfinished
+// thread it takes part in writes into that one, unless New is set.
 type SendRequest struct {
 	From     Member
 	ThreadID int64
 	ReplyTo  int64
 	Title    string
+	New      bool
 	To       []string
 	// Everybody adds all members at the time of sending, without the owner and those in Except.
 	Everybody  bool
@@ -52,6 +55,8 @@ type SendResult struct {
 	ThreadTitle string      `json:"thread_title"`
 	ThreadState ThreadState `json:"thread_state"`
 	To          []string    `json:"to"`
+	// Existing says that the title led the message into a thread that was there before.
+	Existing bool `json:"existing_thread,omitempty"`
 }
 
 // Send stores a message for every other participant of the thread.
@@ -107,6 +112,18 @@ func (s *Store) send(ctx context.Context, tx *sql.Tx, req SendRequest) (SendResu
 		req.ThreadID = threadID
 	}
 
+	existing := false
+	if req.ThreadID == 0 && !req.From.Owner {
+		id, err := unfinished(ctx, tx, req.From, req.Title, req.New)
+		switch {
+		case err != nil:
+			return none, err
+		case req.New && id != 0:
+			return none, fail(KindRefused, "thread t%d has this title and is paused, only the owner can continue it", id)
+		}
+		req.ThreadID, existing = id, id != 0
+	}
+
 	var t Thread
 	if req.ThreadID == 0 {
 		title, err := cleanTitle(req.Title)
@@ -138,7 +155,7 @@ func (s *Store) send(ctx context.Context, tx *sql.Tx, req SendRequest) (SendResu
 		}
 	}
 
-	res := SendResult{ThreadID: t.ID, ThreadTitle: t.Title}
+	res := SendResult{ThreadID: t.ID, ThreadTitle: t.Title, Existing: existing}
 	err := tx.QueryRowContext(ctx, `INSERT INTO messages (thread_id, sender_id, reply_to, body, needs_owner, created_at)
 		VALUES (?, ?, nullif(?, 0), ?, ?, ?) RETURNING id`,
 		t.ID, req.From.ID, req.ReplyTo, req.Body, req.NeedsOwner, now).Scan(&res.ID)
@@ -165,6 +182,25 @@ func (s *Store) send(ctx context.Context, tx *sql.Tx, req SendRequest) (SendResu
 
 	res.ThreadState, err = s.applyLimit(ctx, tx, t, req.From, res.ID, now)
 	return res, err
+}
+
+// unfinished returns the newest thread with this title that m takes part in and that is not done, or 0.
+// With paused it looks only at those that are paused.
+// Agents tend to start a thread for every message about the same topic. That splits the topic and would
+// also lead around a pause.
+func unfinished(ctx context.Context, tx *sql.Tx, m Member, title string, paused bool) (int64, error) {
+	title, err := cleanTitle(title)
+	if err != nil {
+		return 0, err
+	}
+	list, err := collect(ctx, tx, func(r *sql.Rows) (t Thread, err error) { return t, r.Scan(&t.ID, &t.Title) },
+		`SELECT t.id, t.title FROM threads t JOIN participants p ON p.thread_id = t.id
+			WHERE p.member_id = ? AND t.done_at IS NULL AND (t.paused_at IS NOT NULL OR NOT ?) ORDER BY t.id DESC`, m.ID, paused)
+	// SQLite ignores the letter case only in ASCII.
+	if i := slices.IndexFunc(list, func(t Thread) bool { return strings.EqualFold(t.Title, title) }); i >= 0 {
+		return list[i].ID, err
+	}
+	return 0, err
 }
 
 // applyLimit is the runaway protection. A message from the owner continues the thread and starts the

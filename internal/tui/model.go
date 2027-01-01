@@ -450,6 +450,8 @@ func (m *model) common(key string, id int64) tea.Cmd {
 		return m.openForm(newThread)
 	case "b":
 		return m.openForm(toEverybody)
+	case "i":
+		return m.invite(id)
 	case "m":
 		return m.openMembers()
 	case "tab":
@@ -545,6 +547,7 @@ func (m *model) askDelete(t store.Thread, why string) {
 // forget drops what the app holds of a thread that the owner deleted here.
 func (m *model) forget(id int64) {
 	m.keep(replyDraft(id), store.Draft{})
+	m.keep(inviteDraft(id), store.Draft{})
 	if m.chat.id == id {
 		m.chat, m.reply = chat{}, nil
 		m.leaveChat()

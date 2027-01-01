@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/foobar-beer/agent-bridge/internal/app"
 	"github.com/foobar-beer/agent-bridge/internal/store"
 	"github.com/foobar-beer/agent-bridge/internal/text"
 )
@@ -20,6 +22,14 @@ type reply struct {
 }
 
 func replyDraft(thread int64) string { return fmt.Sprintf("t%d", thread) }
+
+func inviteDraft(thread int64) string { return fmt.Sprintf("invite t%d", thread) }
+
+// draftThread returns the thread that a draft belongs to, or 0 for a new thread.
+func draftThread(key string) (id int64) {
+	fmt.Sscanf(strings.TrimPrefix(key, "invite "), "t%d", &id)
+	return id
+}
 
 func (m *model) startReply() {
 	d := m.drafts[replyDraft(m.chat.id)]
@@ -70,8 +80,8 @@ func (m *model) replyKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.send(store.SendRequest{From: m.me, ThreadID: thread, ReplyTo: m.reply.to, Body: body}, replyDraft(thread),
 			func(m *model, _ store.SendResult) tea.Cmd {
 				if m.chat.id == thread {
-					m.reply, m.chat.chosen, m.chat.follow = nil, 0, true
-					m.chat.hold = m.chat.waiting(m.me.Name, m.looked[thread])
+					m.reply = nil
+					m.showSent()
 				}
 				return nil
 			})
@@ -89,6 +99,12 @@ func (m *model) replyKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.replyEdit(msg)
 	}
 	return nil
+}
+
+// showSent goes to the message that the owner just sent, or to what came before it and was not seen yet.
+func (m *model) showSent() {
+	c := &m.chat
+	c.chosen, c.follow, c.hold = 0, true, c.waiting(m.me.Name, m.looked[c.id])
 }
 
 func (m *model) replyEdit(msg tea.Msg) tea.Cmd {
@@ -109,8 +125,8 @@ func (m *model) rescue() {
 		return // a later load gets here again, also after the owner deleted a thread with its draft here
 	}
 	for _, key := range slices.Sorted(maps.Keys(m.drafts)) {
-		var id int64
-		if n, _ := fmt.Sscanf(key, "t%d", &id); n == 0 || m.reply != nil && m.chat.id == id {
+		id := draftThread(key)
+		if id == 0 || m.reply != nil && m.chat.id == id || m.at == inForm && m.form.kind == key {
 			continue
 		}
 		if _, ok := m.thread(id); ok {
@@ -139,16 +155,19 @@ const (
 	fieldBody
 )
 
-// The kinds of a form are also the keys of their drafts.
+// The kinds of a form are also the keys of their drafts. An invitation has the one of its thread.
 const (
 	newThread   = "new"
 	toEverybody = "everybody"
 )
 
-// form starts a thread.
+// form starts a thread or invites agents into one.
 type form struct {
 	kind  string
 	field field
+	// thread is the one that an invitation is for, otherwise 0. preset is the text that the app wrote for it.
+	thread int64
+	preset string
 	// picked are the names that the owner ticked. In a message to everybody they are those that the owner
 	// unticked, so that a session that joins later belongs to everybody too.
 	picked map[string]bool
@@ -161,6 +180,55 @@ type form struct {
 // agents lists everybody who can receive a message from the owner.
 func (m *model) agents() []store.MemberStatus {
 	return slices.DeleteFunc(slices.Clone(m.members), func(v store.MemberStatus) bool { return v.Owner })
+}
+
+// candidates lists who can be chosen in the form.
+func (m *model) candidates() []store.MemberStatus {
+	if m.form.thread == 0 {
+		return m.agents()
+	}
+	return m.outside(m.form.thread)
+}
+
+// outside lists the agents that do not take part in a thread.
+func (m *model) outside(id int64) []store.MemberStatus {
+	t, _ := m.thread(id)
+	return slices.DeleteFunc(m.agents(), func(v store.MemberStatus) bool { return slices.Contains(t.Participants, v.Name) })
+}
+
+// invite opens the form that brings more agents into a thread.
+func (m *model) invite(id int64) tea.Cmd {
+	if _, ok := m.thread(id); !ok {
+		return nil
+	}
+	if len(m.outside(id)) == 0 {
+		m.say("Nobody is left to invite, every agent takes part in t%d already.", id)
+		if len(m.agents()) == 0 {
+			m.say("No session has joined yet.")
+		}
+		return m.loadMembers()
+	}
+	cmd := m.openForm(inviteDraft(id))
+	m.form.thread = id
+	m.form.preset = m.invitation()
+	if m.form.editor.text() == "" {
+		m.form.editor = newEditor(m.form.preset)
+	}
+	m.focusField(fieldTo)
+	return cmd
+}
+
+// invitation is the text for those who are chosen. Everybody in the thread gets it, so it says whom it means.
+func (m *model) invitation() string {
+	names := m.recipients(true)
+	who := strings.Join(names, ", ")
+	if n := len(names); n > 1 {
+		who = strings.Join(names[:n-1], ", ") + " and " + names[n-1]
+	}
+	if who != "" {
+		who += ": "
+	}
+	return fmt.Sprintf("%sI added you to this thread. Read the earlier messages with `%s thread show t%d` and then join in here.", who, app.Name, m.form.thread)
 }
 
 func (m *model) openForm(kind string) tea.Cmd {
@@ -182,6 +250,12 @@ func (m *model) openForm(kind string) tea.Cmd {
 
 func (m *model) focusField(to field) {
 	f := m.form
+	if f.thread != 0 && to == fieldTitle {
+		// The thread has its title already.
+		if to = fieldBody; f.field == fieldBody {
+			to = fieldTo
+		}
+	}
 	f.field = min(max(to, fieldTo), fieldBody)
 	f.title.Blur()
 	f.editor.area.Blur()
@@ -202,7 +276,7 @@ func (f *form) choose(name string, receives bool) {
 // recipients lists the members that receive the message, or with false those that do not.
 func (m *model) recipients(receive bool) []string {
 	var names []string
-	for _, a := range m.agents() {
+	for _, a := range m.candidates() {
 		if m.form.receives(a.Name) == receive {
 			names = append(names, a.Name)
 		}
@@ -216,7 +290,7 @@ func (m *model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	case m.sending:
 		return nil
 	case isSend(key):
-		req := store.SendRequest{From: m.me, Title: f.title.Value(), Body: f.editor.text()}
+		req := store.SendRequest{From: m.me, ThreadID: f.thread, Title: f.title.Value(), Body: f.editor.text()}
 		if f.kind == toEverybody {
 			// The store decides who that is when it stores the message.
 			req.Everybody, req.Except = true, m.recipients(false)
@@ -228,7 +302,7 @@ func (m *model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.warn("Choose who receives the message.")
 			m.focusField(fieldTo)
 			return nil
-		case strings.TrimSpace(f.title.Value()) == "":
+		case f.thread == 0 && strings.TrimSpace(f.title.Value()) == "":
 			m.warn("A new thread needs a title.")
 			m.focusField(fieldTitle)
 			return nil
@@ -236,12 +310,14 @@ func (m *model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.send(req, f.kind,
 			func(m *model, res store.SendResult) tea.Cmd {
 				m.form = nil
-				return m.open(res.ThreadID)
+				cmd := m.open(res.ThreadID)
+				m.showSent()
+				return cmd
 			})
 	case key == "esc" || key == "ctrl+c":
 		m.at, m.form = f.back, nil
 		if _, ok := m.drafts[f.kind]; ok {
-			m.say("Not sent. The text is kept, %s continues it.", map[string]string{newThread: "n", toEverybody: "b"}[f.kind])
+			m.say("Not sent. The text is kept, %s continues it.", cmp.Or(map[string]string{newThread: "n", toEverybody: "b"}[f.kind], "i"))
 		}
 		return nil
 	case key == "tab":
@@ -264,7 +340,7 @@ func (m *model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *model) chooseKey(key string) {
-	f, agents := m.form, m.agents()
+	f, agents := m.form, m.candidates()
 	switch key {
 	case "up", "k":
 		f.at--
@@ -284,6 +360,12 @@ func (m *model) chooseKey(key string) {
 		}
 	}
 	f.at = min(max(0, f.at), max(0, len(agents)-1))
+	if f.thread != 0 && f.editor.text() == f.preset {
+		// As long as the owner did not change the text, it names those who are chosen.
+		if f.preset = m.invitation(); f.preset != f.editor.text() {
+			f.editor = newEditor(f.preset)
+		}
+	}
 	m.keepForm()
 }
 
@@ -305,9 +387,12 @@ func (m *model) formEdit(msg tea.Msg) tea.Cmd {
 
 func (m *model) keepForm() {
 	d := store.Draft{Title: m.form.title.Value(), Body: m.form.editor.text()}
-	if m.form.kind == toEverybody {
+	switch {
+	case m.form.kind == toEverybody:
 		d.Except = m.recipients(false)
-	} else {
+	case m.form.thread != 0 && d.Body == m.form.preset:
+		d = store.Draft{} // the app can write this text again
+	default:
 		d.To = m.recipients(true)
 	}
 	if old := m.drafts[m.form.kind]; old.Title != d.Title || old.Body != d.Body || !slices.Equal(old.To, d.To) || !slices.Equal(old.Except, d.Except) {
@@ -315,12 +400,36 @@ func (m *model) keepForm() {
 	}
 }
 
+// inviteNote says what an invitation does besides adding an agent, because it is a message of the owner.
+func (m *model) inviteNote() string {
+	t, ok := m.thread(m.form.thread)
+	if !ok {
+		return ""
+	}
+	var parts []string
+	switch t.State {
+	case store.ThreadPaused:
+		parts = append(parts, "This continues it.")
+	case store.ThreadDone:
+		parts = append(parts, "This reopens it.")
+	}
+	if !t.Joined {
+		parts = append(parts, "You join too.")
+	}
+	parts = append(parts, "Everybody in it gets this.")
+	return strings.Join(parts, " ")
+}
+
 func (m *model) viewForm(width, height int) ([]string, *tea.Cursor) {
-	f, agents := m.form, m.agents()
+	f, agents := m.form, m.candidates()
 	f.at = min(max(0, f.at), max(0, len(agents)-1))
-	heading := "New thread"
-	if f.kind == toEverybody {
+	heading, nobody := "New thread", "No session has joined yet."
+	switch {
+	case f.kind == toEverybody:
 		heading = "Message everybody"
+	case f.thread != 0:
+		t, _ := m.thread(f.thread)
+		heading, nobody = fmt.Sprintf("Invite into t%d %s", f.thread, text.Clean(t.Title)), "Every agent takes part already."
 	}
 	label := func(which field, s string) string {
 		if f.field == which {
@@ -328,7 +437,7 @@ func (m *model) viewForm(width, height int) ([]string, *tea.Cursor) {
 		}
 		return "  " + s
 	}
-	lines := []string{m.fit(bold.Render(heading), width), "",
+	lines := []string{m.fit(bold.Render(heading), width), m.fit(faint.Render(m.inviteNote()), width),
 		label(fieldTo, fmt.Sprintf("To %d of %d", len(m.recipients(true)), len(agents)))}
 
 	room := min(len(agents), max(1, min(height/3, height-12)))
@@ -341,7 +450,7 @@ func (m *model) viewForm(width, height int) ([]string, *tea.Cursor) {
 		return fmt.Sprintf("    %s %s  %s  %s  %s", box, m.fit(name, nameWidth), m.fit(client, 9), m.fit(session, 10), watcher)
 	}
 	if len(agents) == 0 {
-		lines = append(lines, "    No session has joined yet.")
+		lines = append(lines, "    "+nobody)
 	} else {
 		lines = append(lines, faint.Render(columns("   ", "NAME", "CLIENT", "SESSION", "WATCHER")))
 	}
@@ -358,15 +467,18 @@ func (m *model) viewForm(width, height int) ([]string, *tea.Cursor) {
 	}
 
 	var cursor *tea.Cursor
-	lines = append(lines, "", label(fieldTitle, "Title"))
-	f.title.SetWidth(width - 5)
-	if f.field == fieldTitle {
-		if cursor = f.title.Cursor(); cursor != nil {
-			cursor.X += 4
-			cursor.Y += len(lines)
+	if f.thread == 0 {
+		lines = append(lines, "", label(fieldTitle, "Title"))
+		f.title.SetWidth(width - 5)
+		if f.field == fieldTitle {
+			if cursor = f.title.Cursor(); cursor != nil {
+				cursor.X += 4
+				cursor.Y += len(lines)
+			}
 		}
+		lines = append(lines, "    "+f.title.View())
 	}
-	lines = append(lines, "    "+f.title.View(), "", label(fieldBody, "Message"))
+	lines = append(lines, "", label(fieldBody, "Message"))
 	y := len(lines)
 	for _, l := range f.editor.view(width-4, max(1, height-y)) {
 		lines = append(lines, "    "+l)
