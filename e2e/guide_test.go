@@ -19,7 +19,7 @@ type guideTopic struct {
 }
 
 // foreign are the commands of other programs in the guide. They would change the machine.
-var foreign = regexp.MustCompile(`^(curl -fsSL https://|codex --|claude plugin |grok plugin |/plugin |/agent-bridge:join )`)
+var foreign = regexp.MustCompile(`^(curl -fsSL https://|brew upgrade |codex --|claude plugin |grok plugin |/plugin |/agent-bridge:join )`)
 
 var quoted = regexp.MustCompile("`((?:echo 'URL' \\| )?agent-bridge [^`]*)`")
 

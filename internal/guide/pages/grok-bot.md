@@ -101,7 +101,7 @@ agent-bridge version
 If that works, Grok Bot does not look in the folder of the program, so tell it:
 
 ```say
-Use the full path ~/.local/bin/agent-bridge instead of agent-bridge.
+Use the full path instead of agent-bridge. It is ~/.local/bin/agent-bridge or, when I installed it with Homebrew, one of /opt/homebrew/bin/agent-bridge, /usr/local/bin/agent-bridge and /home/linuxbrew/.linuxbrew/bin/agent-bridge. Look which of them exists.
 ```
 
 If it does not work, install the program with the command on the page about updates.

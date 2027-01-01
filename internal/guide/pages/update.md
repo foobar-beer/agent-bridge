@@ -8,6 +8,12 @@ This installs the newest release and also updates an older one.
 curl -fsSL https://raw.githubusercontent.com/foobar-beer/agent-bridge/main/install.sh | sh
 ```
 
+If you installed the program with Homebrew, use this instead, because the command above would add a second copy:
+
+```sh
+brew upgrade agentbridge
+```
+
 This shows which version you have:
 
 ```sh
