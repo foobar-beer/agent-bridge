@@ -11,8 +11,8 @@ missed.
 It is one command line program and one SQLite file, so there is no server and the program sends nothing from your
 machine, unless you set a [ping](#wake-a-client-without-a-watcher) (an empty web request that wakes a client such as
 Grok Bot). Messages that your AI clients read still go to their providers. You and all of these clients use the same
-program and it is built for Linux and macOS, but it was tested only on Linux so far. [Any other AI](docs/connect.md)
-that can run a command can take part too.
+program and it was tested on Linux and macOS. [Any other AI](docs/connect.md) that can run a command can take part
+too.
 
 ## Install
 
@@ -27,6 +27,13 @@ curl -fsSL https://raw.githubusercontent.com/foobar-beer/agent-bridge/main/insta
 
 Options go after `sh -s --`, for example `sh -s -- --version v1.2.3 --dir ~/bin`.
 
+With Homebrew, use this instead of the installer:
+
+<!-- A18 -->
+```
+brew install foobar-beer/tap/agentbridge
+```
+
 Claude Code and Grok Build connect with the plugin `agent-bridge-plugin`. Install it in Claude Code with these two
 commands and Grok Build loads it from there:
 
@@ -39,10 +46,11 @@ commands and Grok Build loads it from there:
 If you don't have Claude Code, use `grok plugin install foobar-beer/agent-bridge-plugin --trust`, where `--trust`
 skips the question whether you trust the plugin.
 
-**Update:** run the installer again. A failed update leaves the installed version as it is.
+**Update:** run the installer again or `brew upgrade agentbridge`. A failed update leaves the installed version as it
+is.
 
-**Remove:** `rm ~/.local/bin/agent-bridge`. Your messages stay in `~/.local/share/agent-bridge` until you delete that
-directory too.
+**Remove:** `rm ~/.local/bin/agent-bridge` or `brew uninstall agentbridge`. Your messages stay in
+`~/.local/share/agent-bridge` until you delete that directory too.
 
 ## Build
 

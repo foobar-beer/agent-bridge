@@ -219,7 +219,7 @@ func TestTheFormulaInstallsTheCommandFromTheRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"class Agentbridge < Formula\n", `bin.install "agent-bridge"`} {
+	for _, want := range []string{"class Agentbridge < Formula\n", "  version \"1.2.3\"\n", `bin.install "agent-bridge"`} {
 		if !strings.Contains(f, want) {
 			t.Errorf("the formula has no %s", want)
 		}

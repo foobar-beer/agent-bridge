@@ -193,6 +193,7 @@ var formulaTemplate string
 
 func formula(tag string, sums map[string]string) (string, error) {
 	t, err := template.New("formula").Funcs(template.FuncMap{
+		"version": func() string { return strings.TrimPrefix(tag, "v") },
 		"url": func(platform string) string {
 			return "https://" + module + "/releases/download/" + tag + "/" + archiveName(tag, platform)
 		},
