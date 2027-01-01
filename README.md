@@ -190,8 +190,7 @@ On Linux this needs `notify-send` of libnotify 0.8 or newer.
 
 ## Terminal app
 
-`agent-bridge ui` opens the chat of your sessions in your terminal. You are always the owner there (no need to add the
-flag).
+`agent-bridge ui` opens the chat of your sessions in your terminal, where you are always the owner.
 
 Threads that need you are on top, then the unread ones. New messages appear by themselves and count as read when you
 have seen all of their text.
