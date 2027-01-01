@@ -51,6 +51,6 @@ bytes, so anybody can build an archive again and compare the checksum.
 
 ## Homebrew
 
-The formula is called `agentbridge` and installs the command `agent-bridge`. It needs a tap, which is a repository
-named `homebrew-<something>` with the formula in `Formula/agentbridge.rb`. After every release the file
-`agentbridge.rb` of the release goes there.
+The formula is called `agentbridge` and installs the command `agent-bridge`. It is in the repository
+[homebrew-tap](https://github.com/foobar-beer/homebrew-tap). After every release copy `dist/agentbridge.rb` to
+`Formula/agentbridge.rb` there.
