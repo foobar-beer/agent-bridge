@@ -494,7 +494,7 @@ func (c *call) wakeSetup(ctx context.Context, name, client string) ([]string, er
 	return []string{
 		fmt.Sprintf("Have a routine that starts when its wake URL is called. It always runs %s first and then takes care of new messages. Without that look you are not woken for the next one.", inbox),
 		fmt.Sprintf("Register its URL, with the real one in place of URL: echo 'URL' | %s wake propose --as %s", app.Name, name),
-		fmt.Sprintf("Ask the owner to confirm it and name the routine. Only the owner does that, in a terminal of their own: copy the secret of the routine in Grok Bot under Routines, run %s and paste the secret there. Then %s wakes you once.", set, test),
+		fmt.Sprintf("Tell the owner the name of the routine and ask for the confirmation. Only the owner does that, in a terminal of their own: copy the secret of the routine in Grok Bot under Routines, run %s and paste the secret there. Then %s wakes you once.", set, test),
 		"Never ask for the secret and never write it into the chat, a message or a command.",
 	}, nil
 }

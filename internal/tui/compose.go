@@ -416,6 +416,7 @@ func (m *model) inviteNote() string {
 	if !t.Joined {
 		parts = append(parts, "You join it too.")
 	}
+	parts = append(parts, "Everybody in it gets the message.")
 	return strings.Join(parts, " ")
 }
 

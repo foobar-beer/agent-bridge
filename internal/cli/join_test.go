@@ -346,7 +346,7 @@ func TestJoinSaysHowToBeWoken(t *testing.T) {
 	out, steps := join(bot, one...)
 	at := 0
 	for _, want := range []string{heading, "1. Have a routine", "agent-bridge inbox --as helper first", "2. ", "echo 'URL' | agent-bridge wake propose --as helper\n",
-		"3. Ask the owner", "Only the owner does that", "copy the secret", "agent-bridge wake set helper --as owner", "agent-bridge wake test helper --as owner", "4. Never ask for the secret"} {
+		"3. Tell the owner the name of the routine", "Only the owner does that", "copy the secret", "agent-bridge wake set helper --as owner", "agent-bridge wake test helper --as owner", "4. Never ask for the secret"} {
 		i := strings.Index(out[at:], want)
 		if i < 0 {
 			t.Fatalf("%q is missing or in the wrong place:\n%s", want, out)

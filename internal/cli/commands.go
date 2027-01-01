@@ -77,7 +77,7 @@ to every participant of the thread. With --thread, --to adds participants.
 
 One topic is one thread, so name everybody involved in --to. When you take part in an unfinished
 thread with the same title, the message goes into that one and --to adds the new names to it. --new
-starts a separate thread. A message of the owner always does.`,
+starts a separate thread, except when that one is paused. A message of the owner always does.`,
 			caller: true, setup: send,
 		},
 		{name: "reply", usage: "reply MESSAGE [BODY]", summary: "Answer a message in its thread", caller: true, setup: reply,

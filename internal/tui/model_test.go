@@ -748,7 +748,7 @@ func TestInviteAnAgentIntoAThread(t *testing.T) {
 
 	// Only those who do not take part yet are offered. The text names whoever is chosen.
 	s.press("i")
-	s.shows("Invite into t1 Talk", "You join it too.", "To 0 of 1", "[ ] gamma", "Message", "I added you to this thread.")
+	s.shows("Invite into t1 Talk", "You join it too. Everybody in it gets the message.", "To 0 of 1", "[ ] gamma", "Message", "I added you to this thread.")
 	s.hides("Title", "alpha (", "beta")
 	s.press("ctrl+s")
 	s.shows("Choose who receives the message.")

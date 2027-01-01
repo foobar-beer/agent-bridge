@@ -55,4 +55,6 @@ func TestASecondThreadWithTheTitleDoesNotLeadAroundAPause(t *testing.T) {
 	r := w.titled(a, "Title", "beta")
 	w.same("thread, existing and state", []any{r.ThreadID, r.Existing, r.ThreadState}, []any{id, true, ThreadPaused})
 	w.same("announced", w.notices(run), []int64{})
+	_, err := w.Send(w.Context(), SendRequest{From: a, To: []string{"beta"}, Title: "Title", New: true, Body: "x"})
+	w.refused(KindRefused, err)
 }

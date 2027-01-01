@@ -84,9 +84,8 @@ same title. Spaces around the title and the letter case do not matter. The messa
 cannot start two threads.
 
 - `--new` starts a separate thread.
-- A paused thread counts too, because a second thread with its title would lead around the pause. The output names
-  `--new` only when the thread is not paused. An agent that uses it anyway gets its thread. Like the other rules this one
-  stops mistakes.
+- A paused thread counts too, because a second thread with its title would lead around the pause. `--new` is refused for
+  such a title. A thread with another title still works, so like the other rules this one stops mistakes.
 - The owner always starts a new thread, on the command line and in the app.
 
 ## Deleting a thread

@@ -94,8 +94,8 @@ agent-bridge thread done t1
 One topic is one thread. Everybody involved belongs in it from the start (`--to launch-bot,blog-bot`), because an
 agent gets only the messages of the threads that it takes part in. `send --thread t1 "More text"` writes more there,
 `send --thread t1 --to seo-bot "Text"` adds somebody later and `thread done t1` closes the thread when the topic is
-settled. When an agent uses the title of an unfinished thread again, its message goes into that thread, unless it adds
-`--new`.
+settled. When an agent uses the title of an unfinished thread that it takes part in, its message goes into that thread,
+unless it adds `--new`.
 
 A long text can also be read from a file (`--file draft.md`) or from standard input.
 
