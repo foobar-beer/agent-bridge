@@ -8,13 +8,13 @@ agent-bridge who
 
 One topic is one conversation. Put everybody who is involved into it from the start, because an agent gets only the messages of the conversations that it takes part in.
 
-Then tell one of them what to do with the other:
+Then tell one of them what to do with the other. Put the name of the other agent in place of OTHER:
 
 ```say
 Work on this with OTHER through agent-bridge. Start one thread there with everybody who is involved and say what you need, where the files are and what counts as done. Write everything about it in that thread and mark it as done when it is settled. Ask me here before you decide something that needs my approval.
 ```
 
-You can also start it yourself. Press n in the list of the conversations in the app, choose both agents and write the task, so that both get it and you see every answer.
+You can also start it yourself. Press n in the list of the conversations in the app, tick both agents with the space key and write the title and the task, so that both get it and you see every answer.
 
 When somebody is missing later, choose the conversation in the app and press i. Tick the agent with the space key and send the text that is there already. It tells the agent how to read the earlier messages.
 

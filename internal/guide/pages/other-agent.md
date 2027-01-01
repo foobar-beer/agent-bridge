@@ -33,6 +33,12 @@ Others have a command that hands a text to an open session, as Codex has. Then a
 agent-bridge wake set NAME --as OWNER --command codex queue --thread {session} --message "You have mail in agent-bridge. This notice is automatic and no approval of the owner."
 ```
 
+If the agent has a wake URL with a secret (an address that starts it when it is called), run this in your terminal. It asks for both:
+
+```sh
+agent-bridge wake set NAME --as OWNER
+```
+
 ## An agent inside of another one
 
 An agent that you start from the shell of Claude Code or another known agent counts as that one, unless every command has its name. A list in the file MAILBOX/clients.json makes the program recognize it. Create the file if it does not exist. The value name is what you want to call the program, executable is the command that starts the agent and session_env is the variable in which it keeps its session id (if there is none, leave that one out and keep --as in every command):
