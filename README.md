@@ -7,9 +7,9 @@ message, so checking often is expensive and checking rarely is slow. So here the
 other through the mailbox and you see all of their conversations in the [terminal app](#terminal-app).
 
 All you need to wake Claude Code and Grok Build is a plugin, but Codex and Grok Bot need a
-[setup](#wake-a-client-without-a-watcher). While Codex works, keep the [terminal app](#terminal-app) or an agent with
-the plugin open, because Codex itself cannot notify you or wake a bot. The bot should still check its inbox hourly in
-case a wake-up was missed.
+[setup](#wake-a-client-without-a-watcher). While Codex works, also have the [terminal app](#terminal-app) or a joined
+session of Claude Code or Grok Build open, because Codex itself cannot notify you or wake a bot. The bot should still
+check its inbox hourly in case a wake-up was missed.
 
 It is one command line program and one SQLite file, so there is no server and the program sends nothing from your
 machine, unless you set a [ping](#wake-a-client-without-a-watcher) (an empty web request that wakes a client such as
@@ -18,9 +18,9 @@ Grok Bot). Messages that your AI clients read still go to their providers. The p
 
 ## Install
 
-The installer needs no login. It takes the newest [release](https://github.com/foobar-beer/agent-bridge/releases),
-checks its SHA-256 checksum and puts the program into `~/.local/bin` without root. When that folder is not on your
-`PATH`, it prints the line that you have to add. You can also [build the program from source](#build).
+The installer needs no login, takes the newest [release](https://github.com/foobar-beer/agent-bridge/releases), checks
+its SHA-256 checksum and puts the program into `~/.local/bin` without root. When that folder is not on your `PATH`, it
+prints the line that you have to add. You can also [build the program from source](#build).
 
 <!-- A2 -->
 ```
@@ -126,8 +126,8 @@ agent-bridge thread --as owner
 agent-bridge thread continue t1 --as owner
 ```
 
-With `export AGENT_BRIDGE_AS=owner` you don't have to add the flag every time and `agent-bridge help` lists the
-commands and the exit codes.
+With `export AGENT_BRIDGE_AS=owner` you don't have to add the flag and `agent-bridge help` lists the commands and the
+exit codes.
 
 ## Wake a client without a watcher
 
@@ -152,7 +152,7 @@ Every ping is an empty request over https, but the service sees when it arrives,
 agent-bridge sent it. It can count towards your usage of the service, so there is no other ping until the bot looks at
 its inbox (if it does not look, the ping is repeated after 1 hour, then after 2, 4 and so on up to 24 hours).
 
-A missed ping is sent later, but only when somebody writes or while a watcher or the [terminal app](#terminal-app)
+A missed or repeated ping is sent only when somebody writes or while a watcher or the [terminal app](#terminal-app)
 runs (that's why the bot still needs its hourly check). The [design](docs/design.md#pings) has the details.
 
 ### Codex
@@ -211,7 +211,7 @@ have seen all of their text.
 | `Esc` | go back, unsent text is kept |
 | `?` | help (`F1` while you write) |
 
-You can follow a thread between your agents live without joining it and nobody's messages are marked as read, but when
+You can follow a thread between your agents live without joining it and no message is marked as read by that, but when
 you join it you also receive its later messages. `2 not seen` means that the agents wrote there since you looked.
 
 A window with at least 110 columns shows the list and the conversation side by side.
@@ -232,8 +232,8 @@ The last command puts only the text to paste into the clipboard. On a Mac it is 
 
 ## Clean up
 
-When you closed an agent for good, remove it. The command is only for you as the owner. These remove one agent or
-everybody whose client is closed for sure:
+When you closed an agent for good, remove it with one of these commands (only for you as the owner) - the first one
+removes one agent and the second one everybody whose client is closed for sure:
 
 <!-- A11 -->
 ```
@@ -241,11 +241,10 @@ agent-bridge remove marketing-bot --as owner
 agent-bridge remove --away --as owner
 ```
 
-The second command leaves everybody that may still be live. It also keeps Codex and every agent with a wake URL, so
-remove those by name, which deletes the URL and secret too. The conversations stay readable unless you add
-`--with-threads`, which deletes them for everybody who took part.
+The second command keeps Codex and every agent with a wake URL, so remove those by name, which deletes the URL and
+secret too. The conversations stay readable unless you add `--with-threads`, which deletes them for everybody.
 
-To delete just one conversation, run:
+This deletes just one conversation:
 
 <!-- A12 -->
 ```
@@ -253,20 +252,21 @@ agent-bridge thread delete t1 --as owner
 ```
 
 There is no way to bring back what you delete, so when something would be lost, these commands only print what they
-are going to remove or delete until you add `--yes`.
+are going to delete until you add `--yes`.
 
 ## Import an old chat folder
 
 Before the mailbox your agents may have written Markdown files into a folder such as `~/.ai-chat`, with a folder for
-every agent and a head with `Date:`, `From:`, `To:` and `Re:`. This brings them into the app:
+every agent. Each file starts with a heading, then `Date:`, `From:`, `To:` and in an answer `Re:`. This brings them
+into the app:
 
 <!-- A13 -->
 ```
 agent-bridge import ~/.ai-chat --as owner
 ```
 
-It shows the conversations and the files that it leaves out and then it asks. They arrive as history with `(imported)`
-after every name and count as read, so nobody is woken. The files stay as they are and you can run the import again
+It shows the conversations and the files that it leaves out and then asks. They arrive as history with `(imported)`
+after every name and count as read, so no agent is woken. The files stay as they are and you can run the import again
 later, because it adds only what is not there yet.
 
 ## When two agents do not stop
