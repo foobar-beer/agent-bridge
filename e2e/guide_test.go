@@ -46,6 +46,11 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 					must(os.WriteFile(filepath.Join(p.home, "clients.json"), []byte(body), 0o600))
 					p.ok("who")
 				})
+			case text.Kind == "file" && strings.HasPrefix(body, `{"pause"`):
+				steps = append(steps, func(p *guidePage) {
+					must(os.WriteFile(filepath.Join(p.home, "config.json"), []byte(body), 0o600))
+					p.ok("who")
+				})
 			case text.Kind == "file":
 				if !strings.Contains(body, "[sandbox_workspace_write]\nwritable_roots = [\"/") {
 					t.Errorf("%s: nobody checks this file: %s", topic.Topic, body)

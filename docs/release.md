@@ -41,8 +41,8 @@ gh release create v1.2.3 --verify-tag --title v1.2.3 --generate-notes \
 - `checksums.txt` with their SHA-256 checksums
 - `agentbridge.rb`, the Homebrew formula with the same checksums
 
-`LICENSE-THIRD-PARTY.txt` has the licences of Go and of all modules that are part of the program for that platform.
-The build takes them from the module cache and stops when a module has none. The licence of the Unicode data in some of
+`LICENSE-THIRD-PARTY.txt` has the licenses of Go and of all modules that are part of the program for that platform.
+The build takes them from the module cache and stops when a module has none. The license of the Unicode data in some of
 them is in `release/UNICODE-LICENSE.txt`.
 
 For a tag with a suffix such as `v1.2.3-rc.1` add `--prerelease` to the last command. The installer takes a
@@ -54,7 +54,7 @@ bytes, so anybody can build an archive again and compare the checksum.
 
 ## Before the repository becomes public
 
-The archives of all versions up to v0.3.0 have no licence notices of the bundled software. They have to be deleted or
+The archives of all versions up to v0.3.0 have no license notices of the bundled software. They have to be deleted or
 replaced before, because they become public together with the repository. A replaced archive also needs a new
 `checksums.txt` and a new `agentbridge.rb` in its release.
 

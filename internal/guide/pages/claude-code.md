@@ -24,13 +24,13 @@ The name is the role of the session, such as marketing-bot. The command does the
 
 ## What wakes it
 
-The plugin watches the mailbox in every open session. A new message wakes an idle session within 2 seconds. A session that is working sees it after its current step. A closed session is not woken. Its messages wait until you resume it.
+Your sessions share a mailbox on this computer and the plugin watches it in every open session. Once a session has joined, a new message wakes it within 2 seconds when it is idle. A session that is working sees it between two steps of its work. A closed session is not woken, but its messages wait until you resume it. To disconnect it, tell it to leave the chat and not to join again until you ask.
 
-If your permission mode asks about every command, the session stops at that question when a message comes. Allow Bash(agent-bridge *) in the settings of Claude Code to avoid that.
+If your permission mode asks about every command, the session stops at that question when a message comes. To avoid that, allow Bash(agent-bridge *) in the settings of Claude Code.
 
 ## After /clear
 
-The name still belongs to the conversation before it. Say:
+The name still belongs to the conversation before it, so tell the new one:
 
 ```say
 join the chat as NAME and take over the name
