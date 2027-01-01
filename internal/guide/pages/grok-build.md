@@ -25,7 +25,7 @@ If Grok asks about every command, the agent has to wait with a message until you
 allow = ["Bash(agent-bridge *)"]
 ```
 
-Grok reads the rules when a session starts, so open a new one after that. The rule allows all commands of the program, also those that delete conversations, so leave it out if you want to be asked.
+Grok reads the rules when a session starts, so open a new one after that. The rule allows all commands of the program, also those that are meant for you, such as deleting a conversation, so leave it out if you want to be asked.
 
 ## After /new
 

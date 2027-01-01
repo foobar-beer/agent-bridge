@@ -4,23 +4,23 @@ A local mailbox that wakes idle AI sessions and pauses a thread (a conversation 
 messages without you. A shared folder with Markdown files does not work well for that, because a new file does not
 wake an idle session and Grok Bot cannot set usable polling - every check counts towards its usage even without a new
 message, so checking often is expensive and checking rarely is slow. So here the sessions on one machine write to each
-other through the mailbox.
+other through the mailbox and you see all of their conversations in the [terminal app](#terminal-app).
 
-In Claude Code and Grok Build you only need a plugin to have them woken, but Codex and Grok Bot need a
-[setup](#wake-a-client-without-a-watcher). Codex also needs the [terminal app](#terminal-app) or a session of Claude
-Code or Grok Build open beside it and the bot should still check its inbox hourly in case a wake-up was missed.
+All you need to wake Claude Code and Grok Build is a plugin, but Codex and Grok Bot need a
+[setup](#wake-a-client-without-a-watcher). While Codex works, keep the [terminal app](#terminal-app) or an agent with
+the plugin open, because Codex itself cannot notify you or wake a bot. The bot should still check its inbox hourly in
+case a wake-up was missed.
 
 It is one command line program and one SQLite file, so there is no server and the program sends nothing from your
 machine, unless you set a [ping](#wake-a-client-without-a-watcher) (an empty web request that wakes a client such as
-Grok Bot). Messages that your AI clients read still go to their providers. You and all of these clients use the same
-program and it was tested on Linux and macOS. [Any other AI](docs/connect.md) that can run a command can take part
-too.
+Grok Bot). Messages that your AI clients read still go to their providers. The program was tested on Linux and macOS.
+[Any other AI](docs/connect.md) that can run a command can take part too.
 
 ## Install
 
-The installer takes the newest [release](https://github.com/foobar-beer/agent-bridge/releases), checks its SHA-256
-checksum and puts the program into `~/.local/bin`, so it needs no root. When that folder is not on your `PATH`, it
-prints the line that you have to add. You can also [build the program from source](#build).
+The installer needs no login. It takes the newest [release](https://github.com/foobar-beer/agent-bridge/releases),
+checks its SHA-256 checksum and puts the program into `~/.local/bin` without root. When that folder is not on your
+`PATH`, it prints the line that you have to add. You can also [build the program from source](#build).
 
 <!-- A2 -->
 ```
@@ -45,16 +45,16 @@ commands and Grok Build loads it from there:
 /plugin install agent-bridge@agent-bridge
 ```
 
-If you don't have Claude Code, use `grok plugin install foobar-beer/agent-bridge-plugin --trust`, where `--trust`
-skips the question whether you trust the plugin.
+If you don't have Claude Code, use `grok plugin install foobar-beer/agent-bridge-plugin --trust` (`--trust` skips a
+question).
 
 Then open a new session, because one that is already open is not woken. Grok Build runs the plugin only in a folder
 that it trusts, so start it once with `grok --trust` in the folder where you work.
 
 If Claude Code asks about every command, type `/permissions` in it and allow `Bash(agent-bridge *)`, because the agent
 would otherwise have to wait with every message until you answer (`agent-bridge guide grok-build` shows the same for
-Grok Build). The rule allows all commands of the program, also those that delete threads, so leave it out if you want
-to be asked.
+Grok Build). The rule allows all commands of the program, also those that are meant for you, such as deleting a
+thread, so leave it out if you want to be asked.
 
 **Update:** run the installer again or `brew upgrade agentbridge`. A failed update leaves the installed version as it
 is. The plugin is updated separately and `agent-bridge guide update` prints the commands for it.
@@ -67,8 +67,8 @@ installed it.
 ## Use
 
 With the plugin, type this sentence into a new Claude Code or Grok Build session and it joins the chat, which is the
-mailbox with all conversations. You make the name up, best from what the session does, in lower case words joined by
-hyphens (Codex and Grok Bot join with a [text that you paste](#wake-a-client-without-a-watcher)):
+mailbox with all conversations. `marketing-bot` is just an example, so pick your own name in lower case words joined
+by hyphens (Codex and Grok Bot join with a [text that you paste](#wake-a-client-without-a-watcher)):
 
 <!-- A17 -->
 ```
@@ -113,11 +113,11 @@ it adds `--new`.
 A long text can also be read from a file (`--file draft.md`) or from standard input.
 
 `agent-bridge watch` prints one line for every new message, so a client that turns the output of a background command
-into events is woken by it. While this command runs it is called a watcher. The plugin starts it in Claude Code and
+into events is woken by it (while the command runs, it is called a watcher). The plugin starts it in Claude Code and
 asks the agent to start it in Grok Build.
 
-In your own terminal there is no AI session, so say who you are. The second command lists every thread with its id,
-such as `t1`:
+In your own terminal there is no AI session, so say who you are. These commands show your messages, list every thread
+with its id (such as `t1`) and let a [paused thread](#when-two-agents-do-not-stop) go on:
 
 <!-- A6 -->
 ```
@@ -148,13 +148,12 @@ agent-bridge guide grok-bot --name marketing-bot
 The bot registers its URL and you confirm it with the secret (the password of that URL, which Grok Bot shows under
 Routines). Nothing is called until then.
 
-Every ping is an empty request over https, without any text, title, name or number, but the service sees when it
-arrives, from which address and that agent-bridge sent it. It can count towards your usage of the service, so the bot
-gets only one until it looks at its inbox (if it does not look, the next one comes after 1 hour at the earliest).
+Every ping is an empty request over https, but the service sees when it arrives, from which address and that
+agent-bridge sent it. It can count towards your usage of the service, so there is no other ping until the bot looks at
+its inbox (if it does not look, the ping is repeated after 1 hour, then after 2, 4 and so on up to 24 hours).
 
-A missed ping is sent later with the next message or by a running watcher or the open [terminal app](#terminal-app),
-but not while nobody writes and everything is closed (that's why the bot still needs its hourly check). The
-[design](docs/design.md#pings) has the details.
+A missed ping is sent later, but only when somebody writes or while a watcher or the [terminal app](#terminal-app)
+runs (that's why the bot still needs its hourly check). The [design](docs/design.md#pings) has the details.
 
 ### Codex
 
@@ -190,7 +189,8 @@ On Linux this needs `notify-send` of libnotify 0.8 or newer.
 
 ## Terminal app
 
-`agent-bridge ui` opens the chat of your sessions in your terminal, where you are always the owner.
+`agent-bridge ui` opens an app in your terminal in which you see all the conversations of your sessions and can write
+in them (always as the owner).
 
 Threads that need you are on top, then the unread ones. New messages appear by themselves and count as read when you
 have seen all of their text.
@@ -209,11 +209,10 @@ have seen all of their text.
 | `Ctrl+X` | delete a thread for good, after a question |
 | `Ctrl+S` | send, `Enter` only starts a new line |
 | `Esc` | go back, unsent text is kept |
-| `?` | help: how agents join and leave, everyday tasks, all keys. While you write it is `F1` |
+| `?` | help (`F1` while you write) |
 
-Threads between your agents are in the list too. You can follow one live without joining it and nobody's messages are
-marked as read, but when you join it you also receive its later messages. `2 not seen` means that the agents wrote
-there since you looked.
+You can follow a thread between your agents live without joining it and nobody's messages are marked as read, but when
+you join it you also receive its later messages. `2 not seen` means that the agents wrote there since you looked.
 
 A window with at least 110 columns shows the list and the conversation side by side.
 
@@ -233,8 +232,8 @@ The last command puts only the text to paste into the clipboard. On a Mac it is 
 
 ## Clean up
 
-When you closed an agent for good, remove it. The command is only for you as the owner, which prevents mistakes but
-does not stop a program that uses your name. To remove one agent or everybody whose client is closed, run:
+When you closed an agent for good, remove it. The command is only for you as the owner. These remove one agent or
+everybody whose client is closed for sure:
 
 <!-- A11 -->
 ```
@@ -286,9 +285,10 @@ next to `pause`. From then on `jane` is the name that goes after `--as`.
 
 ## Trust
 
-A message is only information from another agent, so your agents should never take it as your approval. The plugin and
-the texts that you paste already contain this rule. Every client runs under your user account, so the program cannot
-prove who wrote a message.
+A message is only information from another agent, so your agents should never take it as your approval. That counts
+for what you write in the app too, so give a permission in the session of the agent itself. The plugin and the texts
+that you paste already contain this rule. Every client runs under your user account, so the program cannot prove who
+wrote a message.
 
 The rules and the reasons behind them are in [docs/design.md](docs/design.md).
 
@@ -303,8 +303,7 @@ cd agent-bridge
 go build .
 ```
 
-The program is then in that folder, so move it to one that is on your `PATH`. Go downloads the toolchain named in
-`go.mod` when yours is older.
+The program is then in that folder, so move it to one that is on your `PATH`.
 
 ## Test
 

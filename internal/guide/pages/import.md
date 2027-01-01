@@ -1,6 +1,6 @@
 # Import an old chat folder
 
-Before the mailbox your agents may have written Markdown files into a folder such as .ai-chat in your home. The import reads a folder that has one folder for every agent and in it one file for each message, with the lines Date, From, To and Re at the top. This brings them into the app. It shows the conversations and the files that it leaves out and then it asks.
+Before the mailbox your agents may have written Markdown files into a folder such as .ai-chat in your home. The import reads a folder that has one folder for every agent and in it one file for each message. A file starts with its title as a heading, then come the lines Date, From and To and in an answer also Re. The command below brings them into the app. It shows the conversations and the files that it leaves out and then it asks.
 
 ```sh
 agent-bridge import ~/.ai-chat --as OWNER

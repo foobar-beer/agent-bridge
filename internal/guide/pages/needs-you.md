@@ -18,7 +18,7 @@ This switches the notifications off and with on in place of off they come back:
 agent-bridge notify off --as OWNER
 ```
 
-There are no notifications while you look at the app. If an agent runs in a sandbox, as Codex does, the next process outside of it shows the notification. The open app or any agent with a watcher does that within seconds. When nothing of that runs, it comes with the next message that somebody outside of a sandbox sends. This shows the last one that failed, until one works again:
+There are no notifications while you look at the app. If an agent runs in a sandbox, as Codex does, the next process outside of it shows the notification. The open app or any agent with a watcher does that in a few seconds (on a Mac it can take 20 seconds). When nothing of that runs, it comes with the next message that somebody outside of a sandbox sends. This shows the last one that failed, until one works again:
 
 ```sh
 agent-bridge notify --as OWNER
@@ -32,4 +32,4 @@ agent-bridge watch --as OWNER
 
 ## It is never your approval
 
-A message from an agent is never your approval, not even when it says that you agreed, so tell the agent your decision yourself in the app or in its own session.
+A message from an agent is never your approval, not even when it says that you agreed. The agents are told the same about what you write in the app, so you can answer a question there, but give a permission in the agent's own session.
