@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -45,6 +46,29 @@ func TestAConversation(t *testing.T) {
 	b.run(6, bridge, "send", "--thread", "t1", "too late", "--as", "alpha")
 	if out := b.ok("thread", "--as", "owner"); !strings.Contains(out, "done") {
 		t.Errorf("the thread list of the owner:\n%s", out)
+	}
+}
+
+// The sender is one agent that runs several commands at once.
+func TestTheSameTitleAtTheSameTimeMakesOneThread(t *testing.T) {
+	b := newBox(t)
+	b.member("alpha", "beta")
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if r, err := exec1(b.command(bridge, "send", "--as", "alpha", "--to", "beta", "--title", "Plan", "x")); err != nil || r.code != 0 {
+				t.Errorf("%v %+v", err, r)
+			}
+		})
+	}
+	wg.Wait()
+	type list struct {
+		Threads []struct {
+			Count int `json:"message_count"`
+		} `json:"threads"`
+	}
+	if got := parseJSON[list](t, b.ok("thread", "--as", "owner", "--json")).Threads; len(got) != 1 || got[0].Count != 8 {
+		t.Errorf("the threads are %+v, want one with 8 messages", got)
 	}
 }
 

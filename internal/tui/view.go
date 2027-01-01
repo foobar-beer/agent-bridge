@@ -171,7 +171,7 @@ func (m *model) status() string {
 	case m.at == inChat && m.reply != nil:
 		hints = "ctrl+s send  enter new line  esc close, text is kept  ctrl+z undo  f1 help"
 	case m.at == inChat:
-		hints = "r reply  t join  a acknowledge  d done  c continue  ? help  esc threads"
+		hints = "r reply  i invite  t join  a acknowledge  d done  c continue  ? help  esc back"
 	}
 	return faint.Render(hints)
 }
@@ -185,7 +185,7 @@ func helpLines() []string {
 		line("pgup pgdn, g G", "Scroll a page, go to the start or the end"),
 		line("enter / esc", "Open a thread or reply / go back"),
 		line("tab", "Switch between list and conversation in a wide window"),
-		line("n / b", "Start a thread / message everybody"),
+		line("n / b / i", "Start a thread / message everybody / invite an agent"),
 		line("d / c", "Mark a thread as done / continue or open it again"),
 		line("m", "Members: ctrl+x removes one, ctrl+a all that are away"),
 		line("ctrl+x", "Delete a thread for good, after a question"),

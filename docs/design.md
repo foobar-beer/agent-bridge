@@ -59,13 +59,35 @@ and the file would contain a secret.
 - **Thread**: a title, participants and a state (open, paused or done). A message goes to every participant
   except its sender. Whoever writes in a thread becomes a participant. The owner can also join without
   writing and then receives the later messages. A participant can close a thread. A done thread accepts
-  messages from the owner only, which open it again.
+  messages from the owner only, which open it again. One topic is one thread, see
+  [below](#one-topic-one-thread).
 - **Message**: a sender, a thread, an optional message it answers, a Markdown body of at most 1 MiB and an
   optional needs-owner flag. A message with the flag is delivered to the owner too. That alone does not make
   the owner a participant. Messages are never edited or deleted, which the database enforces with triggers,
   so a correction is a new message. Only a whole thread can go, see below.
 - **Delivery**: per recipient, with separate notified, read and acknowledged times. A notice is not a
   read. A message that was announced but never read is announced again when a watcher restarts.
+
+## One topic, one thread
+
+Everybody involved in a topic belongs in its thread from the start, with `--to a,b`. An agent gets only the messages
+of the threads that it takes part in. So whoever is written to separately does not see the answers of the others.
+`send --thread t3` writes more there, `send --thread t3 --to NAME` adds somebody and `thread done t3` closes the thread
+when the topic is settled. Whoever comes later gets only the messages from then on and reads the earlier ones with
+`thread show t3`, which works for every thread.
+
+Agents still start a new thread for a follow-up. In real use one topic ended up in 8 threads, 7 of them with the same
+title. So `send --title` of an agent first looks for a thread that it takes part in, that is not done and that has the
+same title. Spaces around the title and the letter case do not matter. The message goes into that thread and the names in
+`--to` are added to it. If there are several such threads, it is the newest one. The output says so and the JSON has
+`"existing_thread": true`. This happens in the transaction that stores the message, so two commands at the same time
+cannot start two threads.
+
+- `--new` starts a separate thread.
+- A paused thread counts too, because a second thread with its title would lead around the pause. The output names
+  `--new` only when the thread is not paused. An agent that uses it anyway gets its thread. Like the other rules this one
+  stops mistakes.
+- The owner always starts a new thread, on the command line and in the app.
 
 ## Deleting a thread
 
@@ -296,6 +318,11 @@ or a person puts into the own shell command, as with `echo URL |`, is out of rea
 A session has to have the name before, also for a proposal. It can be away, because that is when a ping helps. A name
 without a session has nobody to wake, so `wake set` says that the agent has to join first.
 
+A client without a watcher learns right after `join` what to do. Grok Bot reads how to register its wake URL and Codex
+which command to propose, until a ping is active or a proposal waits. The steps end with what to ask the owner for. They
+name `wake set` as something that only the owner runs, in a terminal of the owner. Grok Bot also reads that the secret
+never goes through the bot, a chat or a command. The JSON has the steps in `wake_setup`.
+
 A proposal never changes a ping that is active. The old URL is used until the owner confirms the new one. When a
 newer proposal arrives while the owner types the secret, the one that was shown is confirmed and the newer one waits.
 
@@ -503,6 +530,11 @@ agents.
 
 A message to everybody goes to all members at the time it is sent, except those that the owner unticked. That
 includes who joined after the text was written.
+
+`i` invites agents into the thread under the cursor or into the open one. It offers those that do not take part. The
+invitation is a normal message of the owner with the chosen names as new recipients. So it wakes them, it also reaches
+everybody who is in the thread, it makes the owner a participant and it continues a paused or finished thread. The form
+says so before. The text names whoever is chosen and the command that shows the earlier messages. The owner can change it.
 
 `ctrl+x` deletes a thread after a question that names it. Only `y` confirms, every other key cancels.
 `m` opens the list of members, which removes one or all that are away, on request with their conversations.

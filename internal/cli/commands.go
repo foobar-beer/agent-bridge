@@ -69,11 +69,15 @@ unread messages, a ping or the name of a session that may still be live. That li
 		{name: "who", usage: "who", summary: "List the members and whether they can be woken", caller: true, setup: who},
 		{
 			name:    "send",
-			usage:   "send --to NAME[,NAME] --title TITLE [BODY] | send --thread ID [--to NAME] [BODY]",
+			usage:   "send --to NAME[,NAME] --title TITLE [--new] [BODY] | send --thread ID [--to NAME] [BODY]",
 			summary: "Start a thread or write to one",
 			details: `
 BODY is Markdown. It comes from the argument, from --file or from standard input. The message goes
-to every participant of the thread. With --thread, --to adds participants.`,
+to every participant of the thread. With --thread, --to adds participants.
+
+One topic is one thread, so name everybody involved in --to. When you take part in an unfinished
+thread with the same title, the message goes into that one and --to adds the new names to it. --new
+starts a separate thread. A message of the owner always does.`,
 			caller: true, setup: send,
 		},
 		{name: "reply", usage: "reply MESSAGE [BODY]", summary: "Answer a message in its thread", caller: true, setup: reply,
@@ -152,8 +156,9 @@ libnotify 0.8 or newer, on a Mac nothing.`},
 		{name: "ui", usage: "ui", summary: "Open the terminal app of the owner", setup: ui,
 			details: `
 The app shows every thread live. The owner reads and answers there, starts threads, joins them,
-marks them as done, continues paused ones and deletes them. It always acts as the owner from
-config.json, so it does not start inside an AI session. The key ? opens the help.`},
+invites agents into them, marks them as done, continues paused ones and deletes them. It always
+acts as the owner from config.json, so it does not start inside an AI session. The key ? opens
+the help.`},
 		{name: "guide", usage: "guide [TOPIC] [--name NAME] [--text NUMBER]", summary: "Explain how agents join and leave and the everyday tasks", setup: guideCommand,
 			details: `
 Without a topic it lists the topics. The app shows the same pages with the key ?. The texts to
@@ -224,11 +229,16 @@ func join(fs *flag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
+		setup, err := c.wakeSetup(ctx, res.Name, s.Client)
+		if err != nil {
+			return err
+		}
 		if c.json {
 			return writeJSON(c.Stdout, struct {
 				store.JoinResult
-				Reason string `json:"reason,omitempty"`
-			}{res, reason})
+				Reason    string   `json:"reason,omitempty"`
+				WakeSetup []string `json:"wake_setup,omitempty"`
+			}{res, reason, setup})
 		}
 		if res.Bound {
 			fmt.Fprintf(c.Stdout, "This %s session is %s.\n", s.Client, res.Name)
@@ -242,6 +252,8 @@ func join(fs *flag.FlagSet) runner {
 			fmt.Fprintf(c.Stdout, "The session that had the name lost it (it was %s).\n", text.Presence(res.Replaced))
 		}
 		switch {
+		case res.Ping == store.PingStopped && len(setup) > 0:
+			fmt.Fprintf(c.Stdout, "The ping of %s is stopped, because it wakes the session that had the name before.\n", res.Name)
 		case res.Ping == store.PingStopped:
 			fmt.Fprintf(c.Stdout, "The ping of %s is stopped, because it wakes the session that had the name before. For a ping of your own, propose how to wake you, see: %s help wake\n", res.Name, app.Name)
 		case res.Ping == store.PingActive && !*takeOver && !c.resolver().PublishesID(s.Client):
@@ -252,6 +264,12 @@ func join(fs *flag.FlagSet) runner {
 		}
 		if res.Unread > 0 {
 			fmt.Fprintf(c.Stdout, "%s waiting, see: %s inbox\n", text.Count(res.Unread, "unread message"), app.Name)
+		}
+		if len(setup) > 0 {
+			fmt.Fprintln(c.Stdout, "\nNothing wakes you yet when a message arrives. Set it up now:")
+			for i, step := range setup {
+				fmt.Fprintf(c.Stdout, "%d. %s\n", i+1, step)
+			}
 		}
 		return nil
 	}
@@ -438,12 +456,15 @@ func send(fs *flag.FlagSet) runner {
 	fs.Var(&to, "to", "recipient `names`, separated by commas or repeated")
 	title := fs.String("title", "", "`title` of the new thread")
 	threadID := fs.String("thread", "", "`id` of an existing thread")
+	separate := fs.Bool("new", false, "start a thread although one with this title is not finished")
 	w.register(fs)
 	return func(ctx context.Context, c *call, args []string) error {
-		req := store.SendRequest{To: to, Title: *title}
+		req := store.SendRequest{To: to, Title: *title, New: *separate}
 		switch {
 		case *threadID != "" && *title != "":
 			return usagef("--title is for a new thread, leave out --thread or --title")
+		case *threadID != "" && *separate:
+			return usagef("--new starts a thread, leave out --thread or --new")
 		case *threadID != "":
 			id, err := parseID("t", *threadID)
 			if err != nil {
@@ -496,6 +517,14 @@ func (c *call) write(ctx context.Context, req store.SendRequest, w writeFlags, a
 		}{res, c.ping(ctx, res.To, since)})
 	}
 	fmt.Fprintf(c.Stdout, "Sent m%d to %s in t%d %q.\n", res.ID, strings.Join(res.To, ", "), res.ThreadID, res.ThreadTitle)
+	if res.Existing {
+		fmt.Fprintf(c.Stdout, "You take part in t%d with this title already, so the message went there.", res.ThreadID)
+		// A separate thread would be a way around the pause.
+		if res.ThreadState != store.ThreadPaused {
+			fmt.Fprint(c.Stdout, " With --new a message starts a separate thread.")
+		}
+		fmt.Fprintln(c.Stdout)
+	}
 	if res.ThreadState == store.ThreadPaused {
 		fmt.Fprintf(c.Stdout, "Thread t%d is paused, because it got too many messages without the owner. The message is stored, but it wakes no agent until the owner continues the thread or writes in it.\n", res.ThreadID)
 	}

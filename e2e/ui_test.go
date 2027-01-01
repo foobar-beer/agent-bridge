@@ -174,7 +174,7 @@ func TestTheOwnerTakesPartInTheTerminalApp(t *testing.T) {
 	// The window changes its size, also below what the app can use.
 	p.press("G") // the keys come back in place of the notice
 	// tmux tells the program a little later, so every size waits for what only it shows.
-	for _, size := range [][3]string{{"130", "40", "│ t4 News"}, {"20", "5", "The window is too"}, {"50", "16", "continu…"}, {"80", "24", "esc threads"}} {
+	for _, size := range [][3]string{{"130", "40", "│ t4 News"}, {"20", "5", "The window is too"}, {"50", "16", "d done …"}, {"80", "24", "esc back"}} {
 		p.tmux("resize-window", "-t", "ui", "-x", size[0], "-y", size[1])
 		p.shows(size[2])
 		if size[0] != "20" {
@@ -235,6 +235,36 @@ func TestTheOwnerFollowsAgentsThatTalkToEachOther(t *testing.T) {
 			t.Errorf("the agent reads:\n%s", out)
 		}
 	}
+}
+
+// A bot that two others forgot gets into their thread, is woken by its URL and reads what was there before.
+func TestTheOwnerInvitesABotIntoAThread(t *testing.T) {
+	b := newBox(t)
+	s := b.newService()
+	s.member("alpha", "beta")
+	s.runAll(0, inGrokBot(bridge, "join", "launch-bot", "--client", "grok-bot", "--session", "launch-bot"))
+	s.set("launch-bot")
+	s.send("--as", "alpha", "--to", "beta", "--title", "Launch copy", "the earlier text")
+
+	p := s.pane(80, 24)
+	p.press("agent-bridge ui", "Enter")
+	p.shows("Launch copy")
+	p.press("i")
+	p.shows("[ ] launch-bot")
+	p.press("Space")
+	p.shows("launch-bot: I added you to this thread.")
+	p.press("C-s")
+	p.shows("launch-bot was pinged")
+	s.pings(1, startup)
+
+	if out := s.runAll(0, inGrokBot(bridge, "read", "m2", "--as", "launch-bot")).out; !strings.Contains(out, "`agent-bridge thread show t1`") {
+		t.Errorf("the bot reads:\n%s", out)
+	}
+	if out := s.runAll(0, inGrokBot(bridge, "thread", "show", "t1")).out; !strings.Contains(out, "the earlier text") {
+		t.Errorf("the thread for the bot:\n%s", out)
+	}
+	s.runAll(0, inGrokBot(bridge, "reply", "m2", "I am in", "--as", "launch-bot"))
+	p.shows("I am in")
 }
 
 func TestTheOwnerDeletesAThread(t *testing.T) {

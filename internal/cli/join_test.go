@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/foobar-beer/agent-bridge/internal/guide"
 	"github.com/foobar-beer/agent-bridge/internal/notify"
 	"github.com/foobar-beer/agent-bridge/internal/proc"
 )
@@ -309,6 +310,80 @@ func TestGrokBotKeepsItsNameAfterARestart(t *testing.T) {
 		}
 		delete(now, s.parent)
 	}
+}
+
+// Grok Bot and Codex run no watcher, so they learn right after they joined how they are woken.
+func TestJoinSaysHowToBeWoken(t *testing.T) {
+	type joined struct {
+		WakeSetup []string `json:"wake_setup"`
+	}
+	const heading = "Nothing wakes you yet"
+	bot := terminal{t: t, home: filepath.Join(t.TempDir(), "data"), parent: inGrokBot}
+	owner := terminal{t: t, home: bot.home, parent: shell}
+	join := func(s terminal, args ...string) (string, int) {
+		t.Helper()
+		code, out, errOut := s.run(append([]string{"join"}, args...)...)
+		_, raw, _ := s.run(append([]string{"join", "--json"}, args...)...)
+		if code != 0 {
+			t.Fatal(errOut)
+		}
+		return out, len(decode[joined](t, raw).WakeSetup)
+	}
+	ok := func(s terminal, args ...string) {
+		t.Helper()
+		if code, _, errOut := s.run(args...); code != 0 {
+			t.Fatalf("%q: %s", args, errOut)
+		}
+	}
+	silent := func(what string, s terminal, args ...string) {
+		t.Helper()
+		if out, steps := join(s, args...); strings.Contains(out, heading) || steps > 0 {
+			t.Errorf("%s: %d steps and\n%s", what, steps, out)
+		}
+	}
+
+	one := []string{"helper", "--client", "grok-bot", "--session", "one"}
+	out, steps := join(bot, one...)
+	at := 0
+	for _, want := range []string{heading, "1. Have a routine", "agent-bridge inbox --as helper first", "2. ", "echo 'URL' | agent-bridge wake propose --as helper\n",
+		"3. Ask the owner", "Only the owner does that", "copy the secret", "agent-bridge wake set helper --as owner", "agent-bridge wake test helper --as owner", "4. Never ask for the secret"} {
+		i := strings.Index(out[at:], want)
+		if i < 0 {
+			t.Fatalf("%q is missing or in the wrong place:\n%s", want, out)
+		}
+		at += i
+	}
+	if steps != 4 {
+		t.Errorf("the JSON has %d steps", steps)
+	}
+
+	// The steps work as they are printed. There are none from the proposal on.
+	bot.input = wakeURL
+	ok(bot, "wake", "propose", "--as", "helper")
+	silent("while the proposal waits", bot, one...)
+	owner.input = wakeSecret
+	ok(owner, "wake", "set", "helper", "--as", "owner")
+	silent("with an active ping", bot, one...)
+
+	// The ping belongs to the chat before, so a new one needs its own.
+	out, _ = join(bot, "helper", "--client", "grok-bot", "--session", "two", "--take-over")
+	if !strings.Contains(out, "is stopped") || !strings.Contains(out, heading) || strings.Contains(out, "help wake") {
+		t.Errorf("after another chat took the name:\n%s", out)
+	}
+
+	// Codex proposes a command, the same as on its help page.
+	codex := terminal{t: t, home: bot.home, parent: inCodex, env: map[string]string{"CODEX_THREAD_ID": "x1"}}
+	out, _ = join(codex, "coder")
+	if !strings.Contains(out, "agent-bridge wake propose --as coder --command "+codexWake+"\n") || !strings.Contains(out, "agent-bridge wake set coder --as owner") {
+		t.Errorf("codex reads:\n%s", out)
+	}
+	for _, topic := range guide.Topics("", "owner", bot.home) {
+		if topic.ID == "codex" && !strings.Contains(topic.Copies()[2].Text, codexWake) {
+			t.Errorf("the help page has another command than %s", codexWake)
+		}
+	}
+	silent("claude", terminal{t: t, home: bot.home, parent: inClaude, env: map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"}}, "writer")
+	silent("a plain terminal", owner, "tester")
 }
 
 // The command that continues a thread is the owner's. An agent that gets it served could run it.

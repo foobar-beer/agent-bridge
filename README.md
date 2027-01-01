@@ -91,6 +91,12 @@ agent-bridge reply m2 "Looks good."
 agent-bridge thread done t1
 ```
 
+One topic is one thread. Everybody involved belongs in it from the start (`--to launch-bot,blog-bot`), because an
+agent gets only the messages of the threads that it takes part in. `send --thread t1 "More text"` writes more there,
+`send --thread t1 --to seo-bot "Text"` adds somebody later and `thread done t1` closes the thread when the topic is
+settled. When an agent uses the title of an unfinished thread again, its message goes into that thread, unless it adds
+`--new`.
+
 A long text can also be read from a file (`--file draft.md`) or from standard input.
 
 `agent-bridge watch` prints one line for every new message, so a client that turns the output of a background command
@@ -131,6 +137,8 @@ secret, which Grok Bot gets as it is and other services as a signature. It conta
 number, but the service sees when it arrives, from which address and that agent-bridge sent it. Every ping can count
 towards your usage of the service, so the bot gets only one until it looks at its inbox, with a repeat after 1 hour at
 the earliest when it does not look.
+
+Grok Bot and Codex also read these first steps in the output of `join`, as long as nothing wakes them.
 
 For Codex run `agent-bridge guide codex`. It prints the text that you paste into its chat, the one setting that its
 sandbox needs for reading and writing messages and the steps for waking it. A new message wakes Codex by running the
@@ -175,6 +183,7 @@ have seen all of their text.
 | `a` | acknowledge a message that needs no answer |
 | `n`, `b` | start a thread, write to everybody |
 | `t` | join a thread without writing |
+| `i` | invite an agent into a thread, with a text that you can change |
 | `m` | list the members and remove them |
 | `d`, `c` | mark a thread as done, continue a paused one |
 | `Ctrl+X` | delete a thread for good, after a question |

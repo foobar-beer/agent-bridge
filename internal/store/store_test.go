@@ -88,9 +88,10 @@ func (w *world) join(name string) Member {
 	return w.get(name)
 }
 
+// start starts a thread, also when one with the same title is there.
 func (w *world) start(from Member, to ...string) SendResult {
 	w.Helper()
-	r, err := w.Send(w.Context(), SendRequest{From: from, To: to, Title: "Title", Body: "body"})
+	r, err := w.Send(w.Context(), SendRequest{From: from, To: to, Title: "Title", New: true, Body: "body"})
 	w.check(err)
 	return r
 }
