@@ -36,7 +36,7 @@ From now on a wake URL can wake you when a message waits in agent-bridge. Your n
 
 ## Confirm the wake URL
 
-Nothing is sent to the URL before you do this. You need the secret, a password that belongs to the URL. Grok Bot runs its routines at Cursor, so the URL has an address of Cursor, but you do not have to open anything there. You paste the secret once yourself, because the bot cannot see it.
+Nothing is sent to the URL before you do this. You need the secret, a password that belongs to the URL. The URL has an address of Cursor, which is normal, because Cursor runs the routines of Grok Bot. You do not have to open anything there. You paste the secret once yourself, because the bot cannot see it.
 
 You find it in Grok Bot under Routines, at the routine that the bot named. Copy it there and run this in your terminal, which shows the host of the URL and asks for the secret (it stays hidden while you paste it):
 

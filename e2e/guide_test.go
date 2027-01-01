@@ -52,7 +52,9 @@ func TestTheCommandsOfTheGuideWork(t *testing.T) {
 					p.ok("who")
 				})
 			case text.Kind == "file":
-				if !strings.Contains(body, "[sandbox_workspace_write]\nwritable_roots = [\"/") {
+				// These go into the configuration of Codex and of Grok Build.
+				if !strings.Contains(body, "[sandbox_workspace_write]\nwritable_roots = [\"/") &&
+					body != "[permission]\nallow = [\"Bash(agent-bridge *)\"]" {
 					t.Errorf("%s: nobody checks this file: %s", topic.Topic, body)
 				}
 			case strings.HasPrefix(body, "agent-bridge "):
