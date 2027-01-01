@@ -2,10 +2,10 @@
 
 ## The program
 
-This installs the newest release and also updates an older one. While the repository is private it needs gh, the GitHub command line, with your login.
+This installs the newest release and also updates an older one.
 
 ```sh
-gh api repos/foobar-beer/agent-bridge/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+curl -fsSL https://raw.githubusercontent.com/foobar-beer/agent-bridge/main/install.sh | sh
 ```
 
 This shows which version you have:

@@ -9,14 +9,11 @@ git pull
 git status --short
 ```
 
-Run the tests on Linux on this commit:
+Run the tests on this commit, on Linux and on a Mac:
 
 ```
 go test -count=1 ./...
 ```
-
-Nothing is tested on a Mac while this repository is private. From the first public release on, the same tests
-also run on a Mac before every release.
 
 Then tag the commit and build the files:
 
@@ -52,15 +49,8 @@ The release is built by a small Go program in this repository and not by GoRelea
 binary for four platforms needs little more than `go build`. The same commit and Go version produce the same
 bytes, so anybody can build an archive again and compare the checksum.
 
-## Before the repository becomes public
-
-The archives of all versions up to v0.3.0 have no license notices of the bundled software. They have to be deleted or
-replaced before, because they become public together with the repository. A replaced archive also needs a new
-`checksums.txt` and a new `agentbridge.rb` in its release.
-
 ## Homebrew
 
-The formula is called `agentbridge` and installs the command `agent-bridge`. Homebrew downloads without a
-login, so it works only when this repository is public. It also needs a tap, which is a repository named
-`homebrew-<something>` with the formula in `Formula/agentbridge.rb`. After every release the file
+The formula is called `agentbridge` and installs the command `agent-bridge`. It needs a tap, which is a repository
+named `homebrew-<something>` with the formula in `Formula/agentbridge.rb`. After every release the file
 `agentbridge.rb` of the release goes there.

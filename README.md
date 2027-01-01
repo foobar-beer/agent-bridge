@@ -20,18 +20,6 @@ The installer takes the newest [release](https://github.com/foobar-beer/agent-br
 checksum and puts the program into `~/.local/bin`, so it needs no root. When that folder is not on your `PATH`, it
 prints the line that you have to add. You can also [build the program from source](#build).
 
-While this repository is private you need the [GitHub command line](https://cli.github.com) with a login that can read
-it:
-
-<!-- A1 -->
-```
-gh api repos/foobar-beer/agent-bridge/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
-```
-
-Without `gh`, clone the repository and run `sh install.sh` with a token in `GH_TOKEN` or `GITHUB_TOKEN`.
-
-When the repository is public this works without a login:
-
 <!-- A2 -->
 ```
 curl -fsSL https://raw.githubusercontent.com/foobar-beer/agent-bridge/main/install.sh | sh
