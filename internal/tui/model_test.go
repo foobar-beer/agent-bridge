@@ -1101,7 +1101,7 @@ func TestTheHelp(t *testing.T) {
 	s.press("9")
 	s.same("copied without such a text", copied, "")
 	s.press("esc", "up", "up", "enter")
-	s.shows("Connect Grok Bot", "more lines below", "Paste this text", "[1] You share", "1 to 8 copy a text")
+	s.shows("Connect Grok Bot", "more lines below", "Paste this text", "[1] You share", "1 to 9 copy a text")
 	s.press("1")
 	s.shows("Copied. Not there? agent-bridge guide grok-bot --text 1")
 	s.same("copied", strings.Contains(copied, "`agent-bridge join NAME --client grok-bot --session NAME-$(date +%Y%m%d-%H%M)`. If the name belongs to another session, ask me"), true)
