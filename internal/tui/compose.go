@@ -409,14 +409,14 @@ func (m *model) inviteNote() string {
 	var parts []string
 	switch t.State {
 	case store.ThreadPaused:
-		parts = append(parts, "It is paused, sending continues it.")
+		parts = append(parts, "This continues it.")
 	case store.ThreadDone:
-		parts = append(parts, "It is done, sending opens it again.")
+		parts = append(parts, "This reopens it.")
 	}
 	if !t.Joined {
-		parts = append(parts, "You join it too.")
+		parts = append(parts, "You join too.")
 	}
-	parts = append(parts, "Everybody in it gets the message.")
+	parts = append(parts, "Everybody in it gets this.")
 	return strings.Join(parts, " ")
 }
 
