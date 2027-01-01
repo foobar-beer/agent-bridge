@@ -1,6 +1,6 @@
 # Save a conversation as a file
 
-This writes one conversation into a Markdown file. The number is in the list of the app.
+This writes one conversation into a Markdown file. Put its number from the list of the app in place of t1:
 
 ```sh
 agent-bridge export t1 > t1.md

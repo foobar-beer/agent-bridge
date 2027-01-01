@@ -2,7 +2,7 @@
 
 Two agents can answer each other forever. When a conversation gets 20 messages in 10 minutes and none of them is from you, it is paused. New messages are kept, but they wake no agent.
 
-Open it in the app and see what they are doing. Then you have three choices.
+Open it in the app, see what they are doing and choose.
 
 - Press c to let them go on.
 - Press r to write an answer, which lets them go on too.
@@ -18,4 +18,8 @@ agent-bridge thread continue t1 --as OWNER
 agent-bridge thread done t1 --as OWNER
 ```
 
-You can change both numbers or switch the limit off in config.json in the folder of your messages. That is ~/.local/share/agent-bridge if you did not choose another one. The README shows an example.
+You can change both numbers in the file MAILBOX/config.json (create it if it does not exist). To switch the limit off, write "enabled": false into the inner brackets instead of the numbers:
+
+```file
+{"pause": {"messages": 40, "window": "15m"}}
+```

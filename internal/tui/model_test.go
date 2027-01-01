@@ -1106,7 +1106,7 @@ func TestTheHelp(t *testing.T) {
 	s.shows("Copied. Not there? agent-bridge guide grok-bot --text 1")
 	s.same("copied", strings.Contains(copied, "`agent-bridge join NAME --client grok-bot --session NAME-$(date +%Y%m%d-%H%M)`. If the name belongs to another session, ask me"), true)
 	s.press("G")
-	s.shows("If it does not work, install the program.")
+	s.shows("If it does not work, install the program with the command on")
 	s.hides("more lines below")
 
 	// The name goes into every text. A bad one is refused.
@@ -1125,7 +1125,7 @@ func TestTheHelp(t *testing.T) {
 	s.press("1")
 	s.shows("Copied. Not there?", "\nagent-bridge guide grok-bot --text 1 --name grok-helper")
 	s.press("G")
-	s.shows("If it does not work, install the program.")
+	s.shows("If it does not work, install the program with the command on")
 	s.resize(80, 24)
 	s.opt.Copy = func(context.Context, string) error { return context.DeadlineExceeded }
 	s.press("2")

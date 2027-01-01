@@ -14,7 +14,7 @@ This shows which version you have:
 agent-bridge version
 ```
 
-Your messages stay. Close the app and open it again to get the new one. Sessions that are open keep the old watcher and it goes on announcing messages. A new session uses the new one. Only a new watcher or the new app catches up on wake-up commands and notifications for an agent in a sandbox, such as Codex.
+Your messages stay. Close the app and open it again to get the new one. Sessions that are open go on with the old watcher (it still announces messages) and a new session uses the new one.
 
 ## The plugin
 
@@ -28,7 +28,7 @@ claude plugin marketplace update agent-bridge
 claude plugin update agent-bridge@agent-bridge
 ```
 
-Then open new sessions. Grok Build uses the same plugin. Only when you installed it in Grok itself, run this:
+Then open new sessions. Grok Build uses the same plugin, so run this only when you installed it in Grok itself:
 
 ```sh
 grok plugin update agent-bridge
